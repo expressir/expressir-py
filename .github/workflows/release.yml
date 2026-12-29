@@ -1,7 +1,7 @@
 name: Publish to PyPI
 
 # The publish path is trusted-publishing (PyPI trusted publisher on
-# the lutaml/expressir-python repository); registering that publisher
+# the expressir/expressir-py repository, workflow release.yml); registering that publisher
 # is an OWNER step and is done once on PyPI.
 #
 # Native wheels are built with maturin: the PyO3 extension lives in the
@@ -27,7 +27,7 @@ on:
   # full wheel matrix; the publish job below stays dispatch-only.
   pull_request:
     paths:
-      - ".github/workflows/publish.yml"
+      - ".github/workflows/release.yml"
       - "pyproject.toml"
 
 permissions:

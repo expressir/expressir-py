@@ -17,7 +17,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://expressir.org"
-Repository = "https://github.com/lutaml/expressir-python"
+Repository = "https://github.com/expressir/expressir-py"
 
 [tool.setuptools.packages.find]
 where = ["src"]

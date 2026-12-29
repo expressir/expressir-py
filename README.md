@@ -1,8 +1,8 @@
 # expressir-python
 
-Python runtime for [Expressir](https://github.com/lutaml/expressir):
+Python runtime for [Expressir](https://github.com/expressir/expressir):
 EXPRESS schema parse, remark attach, format, check, and the
-ISO 10303-21 population — through the [expressir-rs](https://github.com/lutaml/expressir-rs)
+ISO 10303-21 population — through the [expressir-rs](https://github.com/expressir/expressir-rs)
 C ABI, the same engine the ruby, rust, wasm, and TypeScript runtimes use.
 
 ```python
@@ -19,7 +19,7 @@ verdict = expressir.validate_population(["E"], population_source)
 ## Development
 
 ```sh
-git clone --recurse-submodules https://github.com/lutaml/expressir-python
+git clone --recurse-submodules https://github.com/expressir/expressir-py
 cd expressir-python
 # --features pyo3 also builds expressir._native, the PyO3 module over the
 # same expr_* entry points (the wheel ships it as _native.abi3.so).
