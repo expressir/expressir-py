@@ -1,20 +1,23 @@
 """expressir — Python runtime for the EXPRESS/Part-21 core.
 
-Drives the expressir-rs engine through its C ABI: schema parse,
-remark attach, remark scan, format, check, resolve, the ISO 10303-21
+Drives the expressir-rs engine through its C ABI: schema parse (the
+model wire and the compact declaration inventory), remark attach, remark
+scan, format (with options), check, resolve, the ISO 10303-21
 population (parse, validate, round trip, diff, typing, semantic
 validation), SHTOLO/expand, coverage, the interop writers (XSD, UOS,
 JSON Schema, OWL) and readers (UOS, iso_10303_28 document), the
 evaluator (expressions, calls, WHERE rules, population check,
-builtins), schema compare/patch, the incremental session, interface
-DOT, ASCII scan and the LSP navigation rows — the same engine the
-ruby, rust, wasm, and TypeScript runtimes use.
+builtins), schema compare/patch, the incremental session, compiled sets
++ batch compile, interface DOT, ASCII scan and the LSP navigation rows —
+the same engine the ruby, rust, wasm, and TypeScript runtimes use.
 """
 
 from ._engine import BACKEND, engine_version
 from ._ffi import ExpressirError, ParseFailed, load
 from .api import (
+    BatchStream,
     Session,
+    Set,
     attach_remarks,
     check,
     concat_schema,
@@ -28,6 +31,7 @@ from .api import (
     eval_rules_check,
     flatten_schema,
     format,
+    format_options,
     interface_dot,
     json_schema,
     lsp_inventory,
@@ -43,7 +47,9 @@ from .api import (
     scan_ascii,
     scan_remarks,
     schema_compare,
+    schema_inventory,
     schema_patch,
+    set_write,
     type_population,
     uos_parse,
     uos_xml,
@@ -62,9 +68,11 @@ except PackageNotFoundError:  # running from a source checkout
 
 __all__ = [
     "BACKEND",
+    "BatchStream",
     "ExpressirError",
     "ParseFailed",
     "Session",
+    "Set",
     "attach_remarks",
     "check",
     "concat_schema",
@@ -79,6 +87,7 @@ __all__ = [
     "eval_rules_check",
     "flatten_schema",
     "format",
+    "format_options",
     "interface_dot",
     "json_schema",
     "load",
@@ -95,7 +104,9 @@ __all__ = [
     "scan_ascii",
     "scan_remarks",
     "schema_compare",
+    "schema_inventory",
     "schema_patch",
+    "set_write",
     "type_population",
     "uos_parse",
     "uos_xml",

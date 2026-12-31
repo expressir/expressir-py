@@ -24,6 +24,14 @@ def parse_schema(source: str) -> dict:
     return json.loads(engine.parse_schema(source))
 
 
+def schema_inventory(source: str) -> list:
+    """Parses an EXPRESS schema into the compact declaration inventory:
+    a list of ``{"name", "entities": [{"name", "attributes": [names]}]}``
+    rows (the shape the wasm ``parse_schema`` export returns), without
+    building the full model wire."""
+    return json.loads(engine.schema_inventory(source))
+
+
 def attach_remarks(wire: dict | str, source: str, annotations: bool = False) -> dict:
     """Attaches tagged + untagged remarks to a wire."""
     return json.loads(engine.attach_remarks(_wire(wire), source, annotations))
@@ -32,6 +40,21 @@ def attach_remarks(wire: dict | str, source: str, annotations: bool = False) -> 
 def format(wire: dict | str, no_remarks: bool = False) -> str:
     """Formats a wire to EXPRESS text."""
     return engine.format(_wire(wire), no_remarks)
+
+
+def format_options(
+    wire: dict | str,
+    no_remarks: bool = False,
+    keep_untagged_remarks: bool = False,
+) -> str:
+    """Formats a wire to EXPRESS text with the formatter's full flag pair
+    (the Ruby ``Core.format_model_hash(wire, no_remarks,
+    keep_untagged_remarks)``). ``no_remarks`` strips remarks;
+    ``keep_untagged_remarks`` keeps the source's untagged remarks in the
+    plain (``no_remarks``) form — it only has an observable effect when
+    ``no_remarks`` is set. ``format(wire, no_remarks)`` equals
+    ``format_options(wire, no_remarks, False)``."""
+    return engine.format_options(_wire(wire), no_remarks, keep_untagged_remarks)
 
 
 def check(wire: dict | str, dialect: str | None = None) -> list:
@@ -283,6 +306,25 @@ def schema_patch(base_wire: dict | str, deltas: dict | str) -> dict:
     return json.loads(engine.schema_patch(_wire(base_wire), _wire(deltas)))
 
 
+def set_write(
+    files: list | str,
+    out_path: str,
+    expressir_version: str | None = None,
+    grammar_digest: str | None = None,
+) -> dict:
+    """Writes a compiled-set artifact (``EXSCS1``) from ``{"wire_path",
+    "source_sha", "wire_json"}`` entries — ``wire_json`` is the wire JSON
+    text. ``expressir_version`` / ``grammar_digest`` None (or empty)
+    select the engine's own values. Returns the artifact header
+    (``magic``, ``format_version``, ``expressir_version``,
+    ``grammar_digest``, ``set_digest``, ``count``)."""
+    return json.loads(
+        engine.set_write(
+            _wire(files), out_path, expressir_version, grammar_digest
+        )
+    )
+
+
 class Session:
     """An incremental parse session over one EXPRESS source.
 
@@ -320,8 +362,110 @@ class Session:
         self.close()
 
 
+class Set:
+    """A compiled-set artifact reader (the Ruby ``Expressir::Core::Set``).
+
+    ``Set(path)`` opens an artifact written by ``set_write`` or
+    ``BatchStream.write_set``. ``header()`` returns the artifact header
+    as a dict; ``digest()`` the bare SHA-256 hex set digest; ``count()``
+    the number of compiled files; ``wire_paths()`` the wire paths in
+    artifact order; ``next()`` the next ``{"wire_path", "wire"}`` entry
+    in artifact order or ``None`` once drained; ``hydrate_one(wire_path)``
+    reads one file by wire path without moving the ``next()`` cursor;
+    ``matches_sources(read_paths)`` answers whether the artifact still
+    matches the sources named in a wire-path -> physical source-path
+    mapping (``True`` / ``False``, or ``None`` when a wire path is absent
+    from the mapping). ``close()`` releases the reader; ``Set`` is also a
+    context manager.
+    """
+
+    def __init__(self, path: str):
+        self._set = engine.open_set(path)
+
+    def header(self) -> dict:
+        return json.loads(self._set.header())
+
+    def digest(self) -> str:
+        return self._set.digest()
+
+    def count(self) -> int:
+        return self._set.count()
+
+    def wire_paths(self) -> list:
+        return json.loads(self._set.wire_paths())
+
+    def next(self) -> dict | None:
+        return json.loads(self._set.next())
+
+    def hydrate_one(self, wire_path: str) -> dict:
+        return json.loads(self._set.hydrate_one(wire_path))
+
+    def matches_sources(self, read_paths: dict | str) -> bool | None:
+        return json.loads(self._set.matches_sources(_wire(read_paths)))
+
+    def close(self) -> None:
+        self._set.close()
+
+    def __enter__(self) -> "Set":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+
+class BatchStream:
+    """A running batch compile over ``[read_path, wire_path]`` jobs.
+
+    ``BatchStream(jobs, workers=0)`` starts the compile (``jobs`` is a
+    list of ``[read_path, wire_path]`` pairs or its JSON text; ``workers``
+    0 selects the available parallelism). ``next()`` yields the next
+    outcome in completion order — ``{"wire_path", "ok": True, "wire"}``
+    for a compiled file or ``{"wire_path", "ok": False, "error"}`` for a
+    failed one — or ``None`` once the queue has drained. ``write_set(
+    out_path, read_paths, expressir_version=None, grammar_digest=None)``
+    writes a compiled-set artifact from the retained successful wires in
+    job order (``read_paths`` maps each retained wire path to its
+    physical source path) and returns the artifact header. ``close()``
+    releases the stream and stops the workers; ``BatchStream`` is also a
+    context manager.
+    """
+
+    def __init__(self, jobs: list | str, workers: int = 0):
+        self._stream = engine.batch_stream(_wire(jobs), int(workers))
+
+    def next(self) -> dict | None:
+        return json.loads(self._stream.next())
+
+    def write_set(
+        self,
+        out_path: str,
+        read_paths: dict | str,
+        expressir_version: str | None = None,
+        grammar_digest: str | None = None,
+    ) -> dict:
+        return json.loads(
+            self._stream.write_set(
+                out_path,
+                _wire(read_paths),
+                expressir_version,
+                grammar_digest,
+            )
+        )
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def __enter__(self) -> "BatchStream":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+
 __all__ = [
+    "BatchStream",
     "Session",
+    "Set",
     "attach_remarks",
     "check",
     "concat_schema",
@@ -335,6 +479,7 @@ __all__ = [
     "eval_rules_check",
     "flatten_schema",
     "format",
+    "format_options",
     "interface_dot",
     "json_schema",
     "lsp_inventory",
@@ -350,7 +495,9 @@ __all__ = [
     "scan_ascii",
     "scan_remarks",
     "schema_compare",
+    "schema_inventory",
     "schema_patch",
+    "set_write",
     "type_population",
     "uos_parse",
     "uos_xml",

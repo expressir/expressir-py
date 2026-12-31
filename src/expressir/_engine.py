@@ -7,8 +7,9 @@ values — and raise the same exceptions: the engine's message comes
 out as ``ParseFailed`` on both. The native module (``expressir._native``,
 built from expressir-rs's ``src/ffi/py_express.rs``) wraps every
 ``expr_*`` entry point as typed PyO3 functions (the GIL released inside
-the engine, no per-call ctypes overhead) plus the ``Session`` class for
-the incremental session handle. The ctypes path drives the same shared
+the engine, no per-call ctypes overhead) plus the ``Session`` (incremental
+session), ``Set`` (compiled-set reader) and ``BatchStream`` (batch compile)
+classes for the stateful handles. The ctypes path drives the same shared
 object's ``expr_*`` C ABI through ``_ffi``: it is the source-build and
 pure-wheel fallback (``EXPRESSIR_CDYLIB`` or a local cargo build). One
 library, one error contract, so the two paths cannot drift.
@@ -17,7 +18,9 @@ library, one error contract, so the two paths cannot drift.
 from __future__ import annotations
 
 from ._ffi import (
+    CtypesBatchStream,
     CtypesSession,
+    CtypesSet,
     ExpressirError,
     ParseFailed,
     call,
@@ -46,11 +49,24 @@ class _Abi:
     def parse_schema(self, source: str) -> str:
         return call(load().expr_parse_schema, source)
 
+    def schema_inventory(self, source: str) -> str:
+        return call(load().expr_schema_inventory, source)
+
     def attach_remarks(self, wire_json: str, source: str, annotations: bool) -> str:
         return call(load().expr_attach_remarks, wire_json, source, int(annotations))
 
     def format(self, wire_json: str, no_remarks: bool) -> str:
         return call(load().expr_format, wire_json, int(no_remarks))
+
+    def format_options(
+        self, wire_json: str, no_remarks: bool, keep_untagged_remarks: bool
+    ) -> str:
+        return call(
+            load().expr_format_options,
+            wire_json,
+            int(no_remarks),
+            int(keep_untagged_remarks),
+        )
 
     def check(self, wire_json: str, dialect: str | None) -> str:
         return call(load().expr_check, wire_json, dialect)
@@ -156,6 +172,21 @@ class _Abi:
     def schema_patch(self, base_json: str, deltas_json: str) -> str:
         return call(load().expr_schema_patch, base_json, deltas_json)
 
+    def set_write(
+        self,
+        files_json: str,
+        out_path: str,
+        expressir_version: str | None = None,
+        grammar_digest: str | None = None,
+    ) -> str:
+        return call(
+            load().expr_set_write,
+            files_json,
+            out_path,
+            expressir_version,
+            grammar_digest,
+        )
+
 
 class _NativeSession:
     """The PyO3 ``Session`` class with the same surface as the ctypes
@@ -178,6 +209,79 @@ class _NativeSession:
 
     def close(self) -> None:
         self._session = None
+
+
+class _NativeSet:
+    """The PyO3 ``Set`` class with the same surface as the ctypes set:
+    the native class frees its handle on Drop, so `close` drops the
+    reference."""
+
+    def __init__(self, compiled_set):
+        self._set = compiled_set
+
+    def _live(self):
+        if self._set is None:
+            raise ParseFailed("set is closed")
+        return self._set
+
+    def header(self) -> str:
+        return _run(self._live().header)
+
+    def digest(self) -> str:
+        return _run(self._live().digest)
+
+    def count(self) -> int:
+        return int(_run(self._live().count))
+
+    def wire_paths(self) -> str:
+        return _run(self._live().wire_paths)
+
+    def matches_sources(self, read_paths_json: str) -> str:
+        return _run(self._live().matches_sources, read_paths_json)
+
+    def next(self) -> str:
+        return _run(self._live().next)
+
+    def hydrate_one(self, wire_path: str) -> str:
+        return _run(self._live().hydrate_one, wire_path)
+
+    def close(self) -> None:
+        self._set = None
+
+
+class _NativeBatchStream:
+    """The PyO3 ``BatchStream`` class with the same surface as the ctypes
+    stream: the native class frees its handle on Drop, so `close` drops
+    the reference (stopping the workers)."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def _live(self):
+        if self._stream is None:
+            raise ParseFailed("batch stream is closed")
+        return self._stream
+
+    def next(self) -> str:
+        return _run(self._live().next)
+
+    def write_set(
+        self,
+        out_path: str,
+        read_paths_json: str,
+        expressir_version: str | None = None,
+        grammar_digest: str | None = None,
+    ) -> str:
+        return _run(
+            self._live().write_set,
+            out_path,
+            read_paths_json,
+            expressir_version,
+            grammar_digest,
+        )
+
+    def close(self) -> None:
+        self._stream = None
 
 
 class _NativeEngine:
@@ -204,11 +308,21 @@ class _NativeEngine:
     def parse_schema(self, source: str) -> str:
         return self._call("parse_schema", source)
 
+    def schema_inventory(self, source: str) -> str:
+        return self._call("schema_inventory", source)
+
     def attach_remarks(self, wire_json: str, source: str, annotations: bool) -> str:
         return self._call("attach_remarks", wire_json, source, annotations)
 
     def format(self, wire_json: str, no_remarks: bool) -> str:
         return self._call("format", wire_json, no_remarks)
+
+    def format_options(
+        self, wire_json: str, no_remarks: bool, keep_untagged_remarks: bool
+    ) -> str:
+        return self._call(
+            "format_options", wire_json, no_remarks, keep_untagged_remarks
+        )
 
     def check(self, wire_json: str, dialect: str | None) -> str:
         return self._call("check", wire_json, dialect)
@@ -309,8 +423,27 @@ class _NativeEngine:
     def schema_patch(self, base_json: str, deltas_json: str) -> str:
         return self._call("schema_patch", base_json, deltas_json)
 
+    def set_write(
+        self,
+        files_json: str,
+        out_path: str,
+        expressir_version: str | None = None,
+        grammar_digest: str | None = None,
+    ) -> str:
+        return self._call(
+            "set_write", files_json, out_path, expressir_version, grammar_digest
+        )
+
     def session(self, source: str) -> _NativeSession:
         return _NativeSession(_run(self._get("Session"), source))
+
+    def open_set(self, path: str) -> _NativeSet:
+        return _NativeSet(_run(self._get("Set"), path))
+
+    def batch_stream(self, jobs_json: str, workers: int = 0) -> _NativeBatchStream:
+        return _NativeBatchStream(
+            _run(self._get("BatchStream"), jobs_json, int(workers))
+        )
 
 
 class _CtypesEngine(_Abi):
@@ -323,6 +456,12 @@ class _CtypesEngine(_Abi):
 
     def session(self, source: str) -> CtypesSession:
         return CtypesSession(source)
+
+    def open_set(self, path: str) -> CtypesSet:
+        return CtypesSet(path)
+
+    def batch_stream(self, jobs_json: str, workers: int = 0) -> CtypesBatchStream:
+        return CtypesBatchStream(jobs_json, int(workers))
 
 
 engine: _NativeEngine | _CtypesEngine = _NativeEngine() if _pyo3 is not None else _CtypesEngine()

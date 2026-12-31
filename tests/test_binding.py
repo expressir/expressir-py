@@ -7,6 +7,7 @@ native PyO3 module and the ctypes C ABI) — every surface here is
 exercised on both.
 """
 
+import hashlib
 import json
 import pathlib
 
@@ -62,6 +63,15 @@ def test_parse_schema_returns_the_model_wire():
     assert schema["entities"][0]["id"] == "e"
 
 
+def test_schema_inventory_returns_the_compact_declaration_view():
+    inventory = expressir.schema_inventory(SCHEMA)
+    assert inventory == [
+        {"name": "demo", "entities": [{"name": "e", "attributes": ["a"]}]}
+    ]
+    with pytest.raises(ExpressirError):
+        expressir.schema_inventory("not express at all")
+
+
 def test_attach_format_round_trip():
     wire = expressir.parse_schema(SCHEMA)
     attached = expressir.attach_remarks(wire, SCHEMA)
@@ -69,6 +79,40 @@ def test_attach_format_round_trip():
     assert "SCHEMA demo;" in text
     stripped = expressir.format(attached, no_remarks=True)
     assert "END_ENTITY;" in stripped
+
+
+def test_format_options_keep_untagged_remarks():
+    source = (
+        "SCHEMA inline_probe;\n"
+        "USE FROM other_schema; -- ISO/TS 10303-1001\n"
+        "ENTITY point;\n"
+        "  x : REAL; -- the abscissa\n"
+        "  y : REAL;\n"
+        "END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    attached = expressir.attach_remarks(expressir.parse_schema(source), source)
+
+    # no_remarks + keep_untagged_remarks keeps the source's untagged remarks.
+    plain = expressir.format_options(
+        attached, no_remarks=True, keep_untagged_remarks=True
+    )
+    assert "-- ISO/TS 10303-1001" in plain
+    assert "-- the abscissa" in plain
+    assert plain == expressir.format_options(attached, True, True)
+
+    # Without the keep flag the plain form strips untagged remarks and
+    # equals format(wire, no_remarks=True).
+    stripped = expressir.format_options(attached, no_remarks=True)
+    assert "-- the abscissa" not in stripped
+    assert stripped == expressir.format(attached, no_remarks=True)
+
+    # With no_remarks off the keep flag is inert and matches format.
+    with_remarks = expressir.format_options(attached, keep_untagged_remarks=True)
+    assert with_remarks == expressir.format(attached)
+
+    with pytest.raises(ExpressirError):
+        expressir.format_options("not json", no_remarks=True)
 
 
 def test_check_returns_a_findings_array():
@@ -650,14 +694,234 @@ def test_session_rejects_unparsable_sources_and_mid_character_spans():
             session.apply_edit(split, split + 1, "x")
 
 
+def _set_entry(wire_path: str, source: str) -> dict:
+    return {
+        "wire_path": wire_path,
+        "source_sha": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "wire_json": json.dumps(expressir.parse_schema(source)),
+    }
+
+
+def test_set_write_and_set_reader_round_trip(tmp_path):
+    source_a = "SCHEMA alpha;\nENTITY a;\nEND_ENTITY;\nEND_SCHEMA;\n"
+    source_b = "SCHEMA beta;\nENTITY b;\nEND_ENTITY;\nEND_SCHEMA;\n"
+    path_a = tmp_path / "alpha.exp"
+    path_b = tmp_path / "beta.exp"
+    path_a.write_text(source_a)
+    path_b.write_text(source_b)
+    wire_a = expressir.parse_schema(source_a)
+    wire_b = expressir.parse_schema(source_b)
+    files = [
+        _set_entry("alpha.exp", source_a),
+        _set_entry("beta.exp", source_b),
+    ]
+    artifact = tmp_path / "set.exscs"
+
+    header = expressir.set_write(files, str(artifact))
+    assert header["magic"] == "EXSCS1"
+    assert header["format_version"] == 1
+    assert header["expressir_version"] == expressir.engine_version()
+    assert header["grammar_digest"]
+    assert header["count"] == 2
+    assert len(header["set_digest"]) == 64
+
+    # The entries may also be passed as the JSON text; explicit identity
+    # overrides ride the header and the set digest is content-only.
+    custom = expressir.set_write(
+        json.dumps(files),
+        str(tmp_path / "custom.exscs"),
+        expressir_version="2.5.32-ffi",
+        grammar_digest="grammar-ffi",
+    )
+    assert custom["expressir_version"] == "2.5.32-ffi"
+    assert custom["grammar_digest"] == "grammar-ffi"
+    assert custom["set_digest"] == header["set_digest"]
+
+    with expressir.Set(str(artifact)) as reader:
+        assert reader.header() == header
+        assert reader.digest() == header["set_digest"]
+        assert reader.count() == 2
+        assert reader.wire_paths() == ["alpha.exp", "beta.exp"]
+
+        one = reader.hydrate_one("beta.exp")
+        assert one == {"wire_path": "beta.exp", "wire": wire_b}
+        with pytest.raises(ExpressirError):
+            reader.hydrate_one("gamma.exp")
+
+        assert reader.next() == {"wire_path": "alpha.exp", "wire": wire_a}
+        assert reader.next() == {"wire_path": "beta.exp", "wire": wire_b}
+        assert reader.next() is None
+        assert reader.next() is None
+
+        read_paths = {"alpha.exp": str(path_a), "beta.exp": str(path_b)}
+        assert reader.matches_sources(read_paths) is True
+        assert reader.matches_sources(json.dumps(read_paths)) is True
+
+        path_a.write_text(source_a + "(* edited *)\n")
+        assert reader.matches_sources(read_paths) is False
+        assert reader.matches_sources({"alpha.exp": str(path_a)}) is None
+        assert (
+            reader.matches_sources({"alpha.exp": str(path_a), "beta.exp": 7})
+            is None
+        )
+        with pytest.raises(ExpressirError):
+            reader.matches_sources("not json")
+        with pytest.raises(ExpressirError):
+            reader.matches_sources("[]")
+
+    with pytest.raises(ExpressirError):
+        reader.header()
+    with pytest.raises(ExpressirError):
+        reader.next()
+
+
+def test_set_write_and_open_errors(tmp_path):
+    artifact = tmp_path / "set.exscs"
+    with pytest.raises(ExpressirError):
+        expressir.set_write("not json", str(artifact))
+    with pytest.raises(ExpressirError):
+        expressir.set_write([{"wire_path": "a.exp"}], str(artifact))
+    with pytest.raises(ExpressirError):
+        expressir.set_write([], str(tmp_path / "no-such-dir" / "set.exscs"))
+    with pytest.raises(ExpressirError):
+        expressir.Set(str(tmp_path / "missing.exscs"))
+    junk = tmp_path / "junk.exscs"
+    junk.write_bytes(b"not a compiled set")
+    with pytest.raises(ExpressirError):
+        expressir.Set(str(junk))
+
+
+def test_batch_stream_compiles_jobs_and_writes_a_set(tmp_path):
+    source_a = "SCHEMA alpha;\nENTITY a;\nEND_ENTITY;\nEND_SCHEMA;\n"
+    source_b = "SCHEMA beta;\nENTITY b;\nEND_ENTITY;\nEND_SCHEMA;\n"
+    path_a = tmp_path / "alpha.exp"
+    path_b = tmp_path / "beta.exp"
+    path_a.write_text(source_a)
+    path_b.write_text(source_b)
+
+    # Job order beta-then-alpha: the artifact follows job order
+    # regardless of which worker finishes first. Each compiled wire is
+    # stamped with its job's wire_path as the ExpFile path.
+    jobs = [[str(path_b), "beta.exp"], [str(path_a), "alpha.exp"]]
+    artifact = tmp_path / "batch.exscs"
+    seen = {}
+    with expressir.BatchStream(jobs, workers=2) as stream:
+        outcomes = []
+        while (outcome := stream.next()) is not None:
+            outcomes.append(outcome)
+            seen[outcome["wire_path"]] = outcome
+        assert [outcome["ok"] for outcome in outcomes] == [True, True]
+        assert seen["alpha.exp"]["wire"]["schemas"][0]["id"] == "alpha"
+        assert seen["beta.exp"]["wire"]["schemas"][0]["id"] == "beta"
+        assert seen["alpha.exp"]["wire"]["path"] == "alpha.exp"
+        assert seen["beta.exp"]["wire"]["path"] == "beta.exp"
+        assert stream.next() is None
+
+        read_paths = {"alpha.exp": str(path_a), "beta.exp": str(path_b)}
+        header = stream.write_set(str(artifact), read_paths)
+        assert header["magic"] == "EXSCS1"
+        assert header["count"] == 2
+        assert header["expressir_version"] == expressir.engine_version()
+        assert header["grammar_digest"]
+
+        custom = stream.write_set(
+            str(tmp_path / "batch-custom.exscs"),
+            json.dumps(read_paths),
+            expressir_version="batch-test",
+            grammar_digest="grammar-test",
+        )
+        assert custom["expressir_version"] == "batch-test"
+        assert custom["grammar_digest"] == "grammar-test"
+        assert custom["count"] == 2
+        assert custom["set_digest"] == header["set_digest"]
+
+        with pytest.raises(ExpressirError):
+            stream.write_set(str(tmp_path / "partial.exscs"), {})
+        with pytest.raises(ExpressirError):
+            stream.write_set(str(tmp_path / "partial.exscs"), "not json")
+
+    with pytest.raises(ExpressirError):
+        stream.next()
+    with pytest.raises(ExpressirError):
+        stream.write_set(str(artifact), {"alpha.exp": str(path_a)})
+
+    with expressir.Set(str(artifact)) as compiled:
+        assert compiled.wire_paths() == ["beta.exp", "alpha.exp"]
+        assert compiled.next() == {
+            "wire_path": "beta.exp",
+            "wire": seen["beta.exp"]["wire"],
+        }
+        assert compiled.next() == {
+            "wire_path": "alpha.exp",
+            "wire": seen["alpha.exp"]["wire"],
+        }
+        assert compiled.next() is None
+
+
+def test_batch_stream_reports_failures_and_writes_only_successes(tmp_path):
+    source_a = "SCHEMA alpha;\nENTITY a;\nEND_ENTITY;\nEND_SCHEMA;\n"
+    path_a = tmp_path / "alpha.exp"
+    path_a.write_text(source_a)
+    jobs = [
+        ["/nonexistent/missing.exp", "missing.exp"],
+        [str(path_a), "alpha.exp"],
+    ]
+    artifact = tmp_path / "partial.exscs"
+    with expressir.BatchStream(json.dumps(jobs), workers=2) as stream:
+        outcomes = {}
+        while (outcome := stream.next()) is not None:
+            outcomes[outcome["wire_path"]] = outcome
+        assert outcomes["missing.exp"]["ok"] is False
+        assert outcomes["missing.exp"]["error"]
+        assert outcomes["alpha.exp"]["ok"] is True
+        header = stream.write_set(str(artifact), {"alpha.exp": str(path_a)})
+        assert header["count"] == 1
+
+    with expressir.Set(str(artifact)) as compiled:
+        assert compiled.wire_paths() == ["alpha.exp"]
+        assert compiled.count() == 1
+        first = compiled.next()
+        assert first["wire_path"] == "alpha.exp"
+        assert first["wire"]["schemas"][0]["id"] == "alpha"
+        assert first["wire"]["path"] == "alpha.exp"
+        assert compiled.next() is None
+
+
+def test_batch_stream_empty_jobs_drain_and_write_an_empty_set(tmp_path):
+    artifact = tmp_path / "empty.exscs"
+    with expressir.BatchStream([], workers=0) as stream:
+        assert stream.next() is None
+        header = stream.write_set(str(artifact), {})
+        assert header["magic"] == "EXSCS1"
+        assert header["count"] == 0
+    with expressir.Set(str(artifact)) as compiled:
+        assert compiled.count() == 0
+        assert compiled.wire_paths() == []
+        assert compiled.next() is None
+
+
+def test_batch_stream_rejects_malformed_jobs():
+    with pytest.raises(ExpressirError):
+        expressir.BatchStream("not json")
+    with pytest.raises(ExpressirError):
+        expressir.BatchStream({"a": 1})
+    with pytest.raises(ExpressirError):
+        expressir.BatchStream([["only-one"]])
+
+
 def test_engine_exposes_every_public_operation():
     from expressir import api
     from expressir._engine import engine
 
+    factories = {
+        "Session": "session",
+        "Set": "open_set",
+        "BatchStream": "batch_stream",
+    }
     missing = [
         name
         for name in api.__all__
-        if not hasattr(engine, "session" if name == "Session" else name)
+        if not hasattr(engine, factories.get(name, name))
     ]
     assert missing == []
 
@@ -668,11 +932,13 @@ def test_native_module_exports_the_full_engine_surface():
     from expressir import _native
     from expressir.api import __all__ as api_exports
 
+    classes = ("Session", "Set", "BatchStream")
     missing = [
         name
         for name in api_exports
-        if name != "Session" and not hasattr(_native, name)
+        if name not in classes and not hasattr(_native, name)
     ]
     assert missing == []
-    assert hasattr(_native, "Session")
+    for name in classes:
+        assert hasattr(_native, name)
     assert hasattr(_native, "version")
