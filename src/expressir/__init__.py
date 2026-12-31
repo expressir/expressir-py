@@ -1,24 +1,39 @@
 """expressir — Python runtime for the EXPRESS/Part-21 core.
 
 Drives the expressir-rs engine through its C ABI: schema parse,
-remark attach, format, check, resolve, the ISO 10303-21 population
-(parse, validate, round trip, diff, typing, semantic validation),
-SHTOLO/expand, coverage, the interop writers (XSD, UOS), ASCII scan
-and the LSP navigation rows — the same engine the ruby, rust, wasm,
-and TypeScript runtimes use.
+remark attach, remark scan, format, check, resolve, the ISO 10303-21
+population (parse, validate, round trip, diff, typing, semantic
+validation), SHTOLO/expand, coverage, the interop writers (XSD, UOS,
+JSON Schema, OWL) and readers (UOS, iso_10303_28 document), the
+evaluator (expressions, calls, WHERE rules, population check,
+builtins), schema compare/patch, the incremental session, interface
+DOT, ASCII scan and the LSP navigation rows — the same engine the
+ruby, rust, wasm, and TypeScript runtimes use.
 """
 
 from ._engine import BACKEND, engine_version
 from ._ffi import ExpressirError, ParseFailed, load
 from .api import (
+    Session,
     attach_remarks,
     check,
     concat_schema,
     coverage,
     diff_population,
+    document_parse,
+    eval_builtin,
+    eval_call,
+    eval_expression,
+    eval_population_check,
+    eval_rules_check,
     flatten_schema,
     format,
+    interface_dot,
+    json_schema,
     lsp_inventory,
+    lsp_rename_edits,
+    lsp_symbols,
+    owl,
     parse_population,
     parse_population_recovering,
     parse_schema,
@@ -26,7 +41,11 @@ from .api import (
     resolve,
     round_trip_population,
     scan_ascii,
+    scan_remarks,
+    schema_compare,
+    schema_patch,
     type_population,
+    uos_parse,
     uos_xml,
     validate_population,
     validate_population_semantic,
@@ -45,16 +64,28 @@ __all__ = [
     "BACKEND",
     "ExpressirError",
     "ParseFailed",
+    "Session",
     "attach_remarks",
     "check",
     "concat_schema",
     "coverage",
     "diff_population",
+    "document_parse",
     "engine_version",
+    "eval_builtin",
+    "eval_call",
+    "eval_expression",
+    "eval_population_check",
+    "eval_rules_check",
     "flatten_schema",
     "format",
+    "interface_dot",
+    "json_schema",
     "load",
     "lsp_inventory",
+    "lsp_rename_edits",
+    "lsp_symbols",
+    "owl",
     "parse_population",
     "parse_population_recovering",
     "parse_schema",
@@ -62,7 +93,11 @@ __all__ = [
     "resolve",
     "round_trip_population",
     "scan_ascii",
+    "scan_remarks",
+    "schema_compare",
+    "schema_patch",
     "type_population",
+    "uos_parse",
     "uos_xml",
     "validate_population",
     "validate_population_semantic",

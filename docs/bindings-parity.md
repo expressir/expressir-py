@@ -9,28 +9,27 @@ Audited at the pins this package ships:
 | Tier | Version | Engine |
 |---|---|---|
 | Ruby (core) | expressir 2.5.39 | ext `expressir_core` over expressir-rs v2.5.24 (`ext/expressir_core/src/lib.rs`) |
-| Engine (Rust) | expressir-rs v2.5.29 (`8afefc15`) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
-| Python (this package) | expressir 2.5.23 | `expressir._native` (PyO3 subset) + `_ffi` ctypes over the same `expr_*` C ABI |
+| Engine (Rust) | expressir-rs v2.5.32 (`f4ccc03`) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
+| Python (this package) | expressir 2.5.25 | `expressir._native` (full PyO3 surface + `Session`) with `_ffi` ctypes over the same `expr_*` C ABI as the source-build fallback |
 | TypeScript (`expressir-ts`) | @expressir/expressir 2.5.7 | vendored wasm built from the same v2.5.29 commit |
 
 Legend for the export column: **Ruby** = `Expressir::Core` magnus
 methods on the ext; **C** = `expr_*` C ABI (expressir-rs
 `src/ffi/c_express.rs`); **wasm** = export in the vendored wasm build.
 Features implemented in pure Ruby (model layer, not `Expressir::Core`)
-are marked *pure Ruby*. `(new)` marks the functions this PR added.
+are marked *pure Ruby*. `(new)` marks the functions added by the v2.5.24
+parity PR; `(v2.5.32)` marks the engine surface this PR exposes.
 
 ## Surface at a glance
 
 | Tier | Exposed |
 |---|---|
 | Ruby `Expressir::Core` | 22 singleton methods + `Set`, `BatchStream`, `IncrementalSession`, `RemarkUnit`, `CheckNote` (plus the pure-Ruby model features) |
-| C ABI (`expr_*`) | 21 engine functions |
-| wasm | 24 exports (the 21 C ABI functions, with `wire_schema` split out of `parse_schema`, plus `lsp_symbols` and `lsp_rename_edits`) |
-| PyO3 `_native` | 13 engine functions + `version` (a subset of the C ABI) |
-| Python before this PR | 9 of 21 C ABI functions |
-| **Python after this PR** | **21 of 21 C ABI functions** (the 13 PyO3 functions through the native module, the remaining 8 and every ctypes-path call through the same shared object's `expr_*` C ABI) |
-| TypeScript before this PR | 10 of 24 wasm exports |
-| **TypeScript after this PR** | **24 of 24 wasm exports** (see the expressir-ts PR) |
+| C ABI (`expr_*`) | 40 engine functions: 36 string-in/string-out functions + 4 incremental-session handle functions (`expr_session_new`, `expr_session_apply_edit`, `expr_session_wire`, `expr_session_free`), plus the infrastructure symbols `expr_version`, `expr_last_error`, `expr_string_free` |
+| wasm (v2.5.32 `src/wasm.rs`) | 37 exports: the 36 string-in/string-out C ABI functions, with `wire_schema` split out of `parse_schema` (the stateful session is not exported to wasm) |
+| PyO3 `_native` (v2.5.32) | 36 C ABI functions + `version` + the `Session` class (the 4 session handle functions) — the complete C ABI |
+| Python before this PR | 21 of the 36 string-in/string-out C ABI functions (13 PyO3 + 8 through `_ffi` ctypes); no session |
+| **Python after this PR** | **40 of 40 C ABI functions**: 36 functions + `Session` (incremental session), all through the PyO3 native module (the ctypes path binds the same 40 for the source build / pure wheel) |
 
 ## Audit table
 
@@ -39,7 +38,7 @@ are marked *pure Ruby*. `(new)` marks the functions this PR added.
 | Schema parse — model wire | Ruby `Core.parse_to_model_hash` · C `expr_parse_schema` · wasm `wire_schema` | `parse_schema` | `wireSchema` | None. Note the cross-tier naming: Python `parse_schema` (C ABI name) returns the model wire, while wasm/TS `parse_schema`/`parseSchema` returns the compact inventory |
 | Schema parse — compact inventory | wasm `parse_schema` only | — | `parseSchema` | Python lacks the compact view; C ABI has no equivalent export (wasm-only view) → optional Rust export `expr_schema_inventory` |
 | Remark attach | Ruby `Core.parse_to_model_attached*` (parse pipeline) · C `expr_attach_remarks` · wasm `attach_remarks` | `attach_remarks` | `attachRemarks` | None |
-| Remark scan (`RemarkUnit` rows) | Ruby `Core.scan_remarks(source, annotations)` | — | — | Needs Rust export: `expr_scan_remarks` + PyO3 + wasm `scan_remarks` (`remark::scan_with` exists in the crate) |
+| Remark scan (`RemarkUnit` rows) | Ruby `Core.scan_remarks(source, annotations)` · C `expr_scan_remarks` · wasm `scan_remarks` | `scan_remarks` (v2.5.32) | — | None (Python/engine); TS export rides the next wasm vendor |
 | Format | Ruby `Core.format_model_hash(wire, no_remarks, keep_untagged_remarks)` · C `expr_format(wire, no_remarks)` · wasm `format` | `format` | `format` | `keep_untagged_remarks` flag is Ruby-ext only (absent from the C ABI/wasm) |
 | Checker (findings: id/severity/schema/message) | Ruby `Core.check_model_hash` (`CheckNote`) · C `expr_check` · wasm `check` | `check` | `check` | None — the finding JSON carries the same id/severity/schema/message fields |
 | Resolve references | Ruby `Core.resolve_model_hash` · C `expr_resolve` · wasm `resolve` | `resolve` (new) | `resolve` (new) | None |
@@ -57,81 +56,96 @@ are marked *pure Ruby*. `(new)` marks the functions this PR added.
 | Documentation coverage | Ruby `Core.coverage_model_hash` · C `expr_coverage` · wasm `coverage` | `coverage` (new) | `coverage` (new) | None |
 | XSD writer | Ruby `Core.xsd_xml` · C `expr_xsd_xml` · wasm `xsd_xml` | `xsd_xml` (new) | `xsdXml` (new) | None (input is a single schema wire, e.g. `parse_schema(...)["schemas"][0]`) |
 | P28 uos writer | Ruby `Core.uos_xml` · C `expr_uos_xml` · wasm `uos_xml` | `uos_xml` (new) | `uosXml` (new) | None (input is a population wire + a single schema wire) |
-| P28 uos / document parser | Ruby `P28::Uos.parse`, `P28::Document.parse` (pure Ruby) | — | — | Rust `p28::uos_parse_json` / `p28::document_parse_json` exist but are not exported → `expr_uos_parse`, `expr_document_parse` + PyO3 + wasm |
+| P28 uos parser | Ruby `P28::Uos.parse` (pure Ruby) · C `expr_uos_parse` · wasm `uos_parse` | `uos_parse` (v2.5.32) | — | None (Python/engine); TS export rides the next wasm vendor |
+| P28 iso_10303_28 document parser | Ruby `P28::Document.parse` (pure Ruby) · C `expr_document_parse` · wasm `document_parse` | `document_parse` (v2.5.32) | — | None (Python/engine) |
 | SHTOLO longform (flatten) | Ruby `Core.flatten_schema` · C `expr_flatten_schema` · wasm `flatten_schema` | `flatten_schema` | `flattenSchema` | None |
-| Concat / interface closure | Ruby `Core.concat_schema` · C `expr_concat_schema` · wasm `concat_schema` | `concat_schema` (new) | `concatSchema` (new) | Native tiers read the schema files from the host filesystem. The wasm export is non-functional for file-backed closures (wasm32 `std::fs` is unsupported) → Rust follow-up (inline `source` fallback; patch in `docs/rust-followup.patch`) |
-| LSP document symbols | Ruby `Core.lsp_symbols` · wasm `lsp_symbols` | — | `lspSymbols` (new) | C ABI and PyO3 do not export it (`lsp::symbols_json` exists) → `expr_lsp_symbols` (patch in `docs/rust-followup.patch`) |
+| Concat / interface closure | Ruby `Core.concat_schema` · C `expr_concat_schema` · wasm `concat_schema` | `concat_schema` (new) | `concatSchema` (new) | Native tiers read the schema files from the host filesystem; the wasm export falls back to the wire's inline `source` (landed in v2.5.31) |
+| Interface GraphViz DOT | Ruby `Express::InterfaceDot` (pure Ruby) · C `expr_interface_dot` · wasm `interface_dot` | `interface_dot` (v2.5.32) | — | None (Python/engine); the options object is a dict/JSON string (`iface`, `uf_color`, `rf_color`, `depth`, `prune`, `version`) |
+| LSP document symbols | Ruby `Core.lsp_symbols` · C `expr_lsp_symbols` · wasm `lsp_symbols` | `lsp_symbols` (v2.5.32) | `lspSymbols` (new) | None |
 | LSP navigation inventory | Ruby `Core.lsp_inventory` · C `expr_lsp_inventory` · wasm `lsp_inventory` | `lsp_inventory` (new) | `lspInventory` (new) | None |
-| LSP rename edits | Ruby `Core.lsp_rename_edits` · wasm `lsp_rename_edits` | — | `lspRenameEdits` (new) | C ABI and PyO3 do not export it (`lsp::rename_edits_json` exists) → `expr_lsp_rename_edits` (patch in `docs/rust-followup.patch`) |
-| Incremental session | Ruby `Core::IncrementalSession` (`new`, `wire`, `apply_edit`) | — | — | Rust `IncrementalSession` exists; needs a stateful C ABI handle design (new exports) |
-| Compiled sets + batch compile | Ruby `Core.write_set`, `Core::Set` (`open`, `digest`, `count`, `next`, `wire_paths`, `hydrate_one`, `matches_sources`), `Core::BatchStream` (`start`, `next`, `write_set`) | — | — | Rust `compiled_set` + `batch` exist; need C ABI exports (handle-based; larger design) |
-| Interop JSON Schema | Ruby `Interop::JsonSchema` (pure Ruby) | — | — | Rust `interop::json_schema_json` exists but is not exported → `expr_json_schema` + PyO3 + wasm `json_schema` |
-| Interop OWL / RDF Turtle | Ruby `Interop::Owl` (pure Ruby) | — | — | Rust `interop::owl_json` exists but is not exported → `expr_owl` + PyO3 + wasm `owl` |
-| Interface GraphViz DOT | Ruby `Express::InterfaceDot` (pure Ruby) | — | — | Rust `interop::interface_dot` exists but is not exported → `expr_interface_dot` (JSON options) + PyO3 + wasm `interface_dot` |
+| LSP rename edits | Ruby `Core.lsp_rename_edits` · C `expr_lsp_rename_edits` · wasm `lsp_rename_edits` | `lsp_rename_edits` (v2.5.32) | `lspRenameEdits` (new) | None |
+| Incremental session | Ruby `Core::IncrementalSession` (`new`, `wire`, `apply_edit`) · C `expr_session_new` / `expr_session_apply_edit` / `expr_session_wire` / `expr_session_free` · PyO3 `Session` class | `Session(source)` with `.wire()`, `.apply_edit(start_byte, end_byte, replacement)`, `.close()` (v2.5.32) | — | None for Python/engine. The stateful handle is not exported to wasm |
+| Interop JSON Schema | Ruby `Interop::JsonSchema` (pure Ruby) · C `expr_json_schema` · wasm `json_schema` | `json_schema` (v2.5.32) | — | None (Python/engine) |
+| Interop OWL / RDF Turtle | Ruby `Interop::Owl` (pure Ruby) · C `expr_owl` · wasm `owl` | `owl` (v2.5.32) | — | None (Python/engine) |
+| Evaluator — expression | Ruby `Eval::Expression.evaluate` (pure Ruby) · C `expr_eval_expression` · wasm `eval_expression` | `eval_expression` (v2.5.32) | — | None (Python/engine) |
+| Evaluator — schema function call | Ruby `Eval::Interpreter#call` (pure Ruby) · C `expr_eval_call` · wasm `eval_call` | `eval_call` (v2.5.32) | — | None (Python/engine) |
+| Evaluator — WHERE rules | Ruby `Eval::Rules.check` (pure Ruby) · C `expr_eval_rules_check` · wasm `eval_rules_check` | `eval_rules_check` (v2.5.32) | — | None (Python/engine) |
+| Evaluator — population check | Ruby `Eval::Population.check` (pure Ruby) · C `expr_eval_population_check` · wasm `eval_population_check` | `eval_population_check` (v2.5.32) | — | None (Python/engine) |
+| Evaluator — builtin table | Ruby builtin table (pure Ruby) · C `expr_eval_builtin` · wasm `eval_builtin` | `eval_builtin` (v2.5.32) | — | None (Python/engine) |
+| Schema compare / patch | Ruby `Express::SchemaCompare` (pure Ruby) · C `expr_schema_compare`, `expr_schema_patch` · wasm `schema_compare`, `schema_patch` | `schema_compare`, `schema_patch` (v2.5.32) | — | None (Python/engine) |
 | EXPRESS-G / DIM export | Ruby `Express::ExpressgExporter` (pure Ruby) | — | — | Ruby-only: no Rust implementation exists → needs a Rust port + exports |
-| Evaluator (expressions, calls, WHERE rules, population check) | Ruby `Eval::{Expression,Interpreter,Rules,Population}` (pure Ruby) | — | — | Rust `eval::evaluate_json`, `eval_interpreter::call_json`, `eval_rules::{check_json,population_check_json}`, `eval_builtins::call_builtin_json` exist but are not exported → `expr_eval_expression`, `expr_eval_call`, `expr_eval_rules_check`, … + PyO3 + wasm |
-| Schema compare / patch | Ruby `Express::SchemaCompare` (pure Ruby) | — | — | Rust `schema_compare::{compare_json,patch_json}` exist but are not exported → `expr_schema_compare`, `expr_schema_patch` + PyO3 + wasm |
+| Compiled sets + batch compile | Ruby `Core.write_set`, `Core::Set` (`open`, `digest`, `count`, `next`, `wire_paths`, `hydrate_one`, `matches_sources`), `Core::BatchStream` (`start`, `next`, `write_set`) | — | — | Rust `compiled_set` + `batch` exist; need C ABI exports (handle-based; larger design) |
 | SMRL XML index / listing | Ruby `Express::SmrlXml`, `Express::Listing` (pure Ruby) | — | — | Ruby-only: no Rust implementation exists |
 
 ## What this PR exposes (Python)
 
-`src/expressir/api.py` now projects every one of the 21 C ABI entry
-points:
+`src/expressir/api.py` projects every one of the 40 C ABI entry points:
 
-- **Through the PyO3 native module** (already in `_native` at 2.5.29,
-  now wrapped): `resolve`, `concat_schema`, `scan_ascii`,
-  `lsp_inventory`.
-- **Through the C ABI on the same shared object** (the 8 functions
-  `py_express.rs` does not wrap yet; called via `_ffi` ctypes on the
-  wheel's `_native.abi3.so`, and via `_ffi` on the source-build
-  ctypes path): `round_trip_population`, `diff_population`,
-  `population_wire_json`, `type_population`,
-  `validate_population_semantic`, `coverage`, `uos_xml`, `xsd_xml`.
+- **The v2.5.32 expansion surface** (engine expressir-rs#294):
+  `scan_remarks`, `uos_parse`, `document_parse`, `json_schema`, `owl`,
+  `interface_dot`, `eval_expression`, `eval_call`, `eval_rules_check`,
+  `eval_population_check`, `eval_builtin`, `schema_compare`,
+  `schema_patch`, and the `Session` class (incremental session:
+  `wire`, `apply_edit`, `close`, context manager).
+- **The v2.5.31 surface** (engine expressir-rs#293): `lsp_symbols`,
+  `lsp_rename_edits`, and PyO3 wrappers for the 8 functions that
+  previously fell back to ctypes (`round_trip_population`,
+  `diff_population`, `population_wire_json`, `type_population`,
+  `validate_population_semantic`, `coverage`, `uos_xml`, `xsd_xml`).
 
-`_engine.py` dispatches each operation through `_native` when the PyO3
-module exposes it and falls back to the same shared object's `expr_*`
-C ABI otherwise, so a future wheel that wraps the remaining functions
-in `py_express.rs` is picked up automatically. `_ffi.py` binds the full
-`expr_*` family with per-symbol ctypes argtypes.
+`_engine.py` now dispatches every operation straight through the PyO3
+`_native` module (no per-call ctypes fallback); a native extension that
+does not match the package raises a clear `ExpressirError` naming the
+missing export. The ctypes path remains the source-build / pure-wheel
+fallback and binds the same 40 C ABI entry points (36 string functions
+in `_ABI_FUNCTIONS`, plus `expr_session_new` / `expr_session_apply_edit`
+/ `expr_session_wire` / `expr_session_free` behind `_ffi.CtypesSession`).
 
 Input-shape notes recorded in the wrapper docstrings:
 
-- `xsd_xml` and `uos_xml` take a **single schema wire**
-  (`parse_schema(...)["schemas"][0]`), matching the Ruby
+- `xsd_xml`, `json_schema`, `owl` and `uos_parse` take a **single
+  schema wire** (`parse_schema(...)["schemas"][0]`), matching the Ruby
   `schema.to_hash` contract.
 - `coverage` takes an **attached** model wire (`attach_remarks` first)
   and an optional list of skip expressions (`"ATTRIBUTE"`,
   `"TYPE:STRING"`, `"FUNCTION:INNER"`, …).
-- `uos_xml` takes the population wire from `population_wire_json`.
+- `uos_xml` takes the population wire from `population_wire_json`;
+  `uos_parse` and `document_parse` return the engine's population gate
+  encoding (`{"instances": [...]}`).
+- `interface_dot` takes a **resolved** repository wire
+  (`resolve(parse_schema(...))`); `root_schema` is the root schema's
+  index in `schemas`.
+- `eval_rules_check` and `eval_population_check` take the schema wire
+  plus the population gate encoding; `schema_patch` takes the
+  `schema_compare` output envelope (`{"deltas": [...]}`).
+- `Session.apply_edit` offsets are **byte** offsets into the current
+  source; a failed edit returns `{"ok": False, "error": "..."}` and
+  leaves the session without a tree until a later edit repairs it.
 
 ## Rust build follow-up (expressir-rs)
 
-None of these are built in this PR (no Rust/wasm builds run here).
-`docs/rust-followup.patch` is a ready-to-apply diff against
-expressir-rs v2.5.29 (`8afefc15`) for the two Python blockers:
+The follow-up requested by the v2.5.24 parity audit has landed in the
+engine:
 
-- `expr_lsp_symbols(source)` in `src/ffi/c_express.rs` — wraps the
-  existing `crate::lsp::symbols_json`.
-- `expr_lsp_rename_edits(source, path)` in `src/ffi/c_express.rs` —
-  wraps the existing `crate::lsp::rename_edits_json`.
-- `py_express.rs`: wrap the remaining 8 C ABI functions
-  (`round_trip_population`, `population_json`, `diff_population`,
-  `type_population`, `validate_population_semantic`, `coverage`,
-  `uos_xml`, `xsd_xml`) plus the two new LSP functions, so the PyO3
-  module covers the whole C ABI without the ctypes fallback.
-- `src/expand.rs`: inline-source fallback in `write` for the wasm
-  concat export (shared with the expressir-ts follow-up).
+- **expressir-rs v2.5.31 (#293)**: `expr_lsp_symbols`,
+  `expr_lsp_rename_edits`, full PyO3 wrappers for the C ABI, and the
+  wasm `concat_schema` inline-`source` fallback.
+- **expressir-rs v2.5.32 (#294)**: the expansion entries — remark scan,
+  P28 readers, interop writers + interface DOT, evaluator, schema
+  compare/patch, and the incremental session handle
+  (`expr_session_new` / `expr_session_apply_edit` / `expr_session_wire`
+  / `expr_session_free`) with the PyO3 `Session` class.
 
-After that build, Python can expose `lsp_symbols(source)` and
-`lsp_rename_edits(source, path)` through the same dispatch with no
-wrapper redesign.
+`docs/rust-followup.patch` (the v2.5.29 diff) is superseded by those
+engine releases and is kept only as the historical record of the
+v2.5.24 audit.
 
 ## Reproducing the tests
 
 ```sh
-# Venv with the published wheel (ships _native.abi3.so built from v2.5.29)
+# Venv with the published wheel (ships _native.abi3.so built from v2.5.32)
 python3 -m venv /tmp/expressir-venv
-/tmp/expressir-venv/bin/pip install expressir==2.5.23 pytest
+/tmp/expressir-venv/bin/pip install expressir==2.5.25 pytest
 cp /tmp/expressir-venv/lib/python*/site-packages/expressir/_native.abi3.so src/expressir/
 PYTHONPATH=src /tmp/expressir-venv/bin/python -m pytest tests -q          # pyo3 backend
 

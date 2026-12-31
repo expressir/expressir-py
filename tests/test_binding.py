@@ -302,3 +302,377 @@ def test_xsd_xml_renders_a_single_schema_wire():
     assert xsd.startswith("<xs:schema ")
     assert '<xs:element name="e" type="e">' in xsd
     assert '<xs:element name="a" type="xs:string">' in xsd
+
+
+def test_lsp_symbols_lists_declarations():
+    source = (
+        "SCHEMA demo;\n"
+        "  ENTITY base;\n"
+        "  END_ENTITY;\n"
+        "  ENTITY sub SUBTYPE OF (base);\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    symbols = expressir.lsp_symbols(source)
+    assert [row["name"] for row in symbols] == ["demo", "base", "sub"]
+
+
+def test_lsp_rename_edits_covers_declaration_and_references():
+    source = (
+        "SCHEMA demo;\n"
+        "  ENTITY base;\n"
+        "  END_ENTITY;\n"
+        "  ENTITY sub SUBTYPE OF (base);\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    edits = expressir.lsp_rename_edits(source, "document.exp.demo.base")
+    assert len(edits) == 2
+
+
+def test_scan_remarks_returns_remark_units():
+    source = (
+        "SCHEMA demo;\n"
+        "  ENTITY e;\n"
+        '    (*"demo.e" the note *)\n'
+        "    a : STRING;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+        "-- trailing remark\n"
+    )
+    rows = expressir.scan_remarks(source)
+    assert len(rows) == 2
+    assert rows[0]["format"] == "embedded"
+    assert rows[0]["tag"] == "demo.e"
+    assert rows[0]["text"] == "the note"
+    assert rows[0]["line"] == 3
+    assert rows[0]["position"] == source.find("(*")
+    assert rows[0]["end_position"] == source.find("the note *)") + len("the note *)")
+    assert rows[1]["format"] == "tail"
+    assert rows[1]["tag"] is None
+    assert rows[1]["text"] == "trailing remark"
+    assert rows[1]["line"] == 7
+
+    annotated = "SCHEMA demo;\n  --- a schema annotation\nEND_SCHEMA;\n"
+    assert expressir.scan_remarks(annotated, annotations=True)[0]["format"] == (
+        "tail_annotation"
+    )
+    assert expressir.scan_remarks(annotated)[0]["format"] == "tail"
+
+
+def test_uos_parse_reads_the_uos_document_against_a_schema_wire():
+    source = (
+        "SCHEMA demo;\n  ENTITY thing;\n    label : STRING;\n"
+        "  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    uos = (
+        '<ep:uos id="uos01" express="demo" xmlns:ep="URN:demo">'
+        '<ep:thing id="id1"><Label>gadget</Label></ep:thing>'
+        "</ep:uos>"
+    )
+    parsed = expressir.uos_parse(uos, schema)
+    assert parsed["instances"][0]["id"] == 1
+    assert parsed["instances"][0]["records"][0]["keyword"] == "THING"
+    assert parsed["instances"][0]["records"][0]["params"][0] == "gadget"
+    with pytest.raises(ExpressirError):
+        expressir.uos_parse("<wrong_root/>", schema)
+
+
+def test_document_parse_reads_the_iso_10303_28_envelope():
+    document = (
+        "<iso_10303_28>"
+        '<express id="x1" schema_name="demo">SCHEMA demo; ENTITY thing; '
+        "label : STRING; END_ENTITY; END_SCHEMA;</express>"
+        '<uos schema="x1"><thing id="id1"><Label>gadget</Label></thing></uos>'
+        "</iso_10303_28>"
+    )
+    parsed = expressir.document_parse(document)
+    assert parsed["express"][0]["id"] == "x1"
+    assert parsed["express"][0]["schema_name"] == "demo"
+    assert (
+        parsed["units"]["x1"]["instances"][0]["records"][0]["keyword"] == "THING"
+    )
+    with pytest.raises(ExpressirError):
+        expressir.document_parse("<wrong_root/>")
+
+
+def test_json_schema_renders_a_schema_wire():
+    source = (
+        "SCHEMA demo;\n"
+        "  TYPE color = ENUMERATION OF (red, green);\n"
+        "  END_TYPE;\n"
+        "  ENTITY thing;\n"
+        "    label : STRING;\n"
+        "    tint : color;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    document = expressir.json_schema(schema)
+    assert document["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert "thing" in document["$defs"]
+
+
+def test_owl_renders_turtle_with_default_and_explicit_iri():
+    source = (
+        "SCHEMA demo;\n  TYPE color = ENUMERATION OF (red, green);\n"
+        "  END_TYPE;\n  ENTITY thing;\n    label : STRING;\n"
+        "  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    turtle = expressir.owl(schema)
+    assert "@prefix ex: <https://expressir.org/owl/demo#> ." in turtle
+    assert "owl:Ontology" in turtle
+    assert "ex:thing" in turtle
+    custom = expressir.owl(schema, "https://example.org/x#")
+    assert "@prefix ex: <https://example.org/x#> ." in custom
+
+
+def test_interface_dot_renders_the_dependency_graph():
+    source = (
+        "SCHEMA base;\n  ENTITY b;\n  END_ENTITY;\nEND_SCHEMA;\n"
+        "SCHEMA user_schema;\n  USE FROM base;\n  ENTITY u;\n"
+        "  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    resolved = expressir.resolve(expressir.parse_schema(source))
+    dot = expressir.interface_dot(resolved, 1)
+    assert f"//    {expressir.engine_version()}\n" in dot
+    assert "edge [color=blue];" in dot
+    assert "edge [color=green];" in dot
+    assert "user_schema -> base" in dot
+
+    use_only = expressir.interface_dot(
+        resolved,
+        1,
+        {
+            "iface": "use",
+            "uf_color": "red",
+            "rf_color": "orange",
+            "depth": 1,
+            "prune": [],
+            "version": "9.9.9",
+        },
+    )
+    assert "//    9.9.9\n" in use_only
+    assert "edge [color=red];" in use_only
+    assert "edge [color=orange];" not in use_only
+    assert "user_schema -> base" in use_only
+
+    pruned = expressir.interface_dot(resolved, 1, {"prune": ["BASE"]})
+    assert "->" not in pruned
+
+
+def test_eval_expression_evaluates_literals_and_variables():
+    literal = {
+        "_class": "Expressir::Model::Expressions::BinaryExpression",
+        "operator": "ADDITION",
+        "operand1": {"_class": "Expressir::Model::Literals::Integer", "value": "3"},
+        "operand2": {"_class": "Expressir::Model::Literals::Integer", "value": "4"},
+    }
+    assert expressir.eval_expression(literal) == 7
+
+    variable = {
+        "_class": "Expressir::Model::Expressions::BinaryExpression",
+        "operator": "ADDITION",
+        "operand1": {
+            "_class": "Expressir::Model::References::SimpleReference",
+            "id": "x",
+        },
+        "operand2": {"_class": "Expressir::Model::Literals::Integer", "value": "2"},
+    }
+    assert expressir.eval_expression(variable, {"x": 5}) == 7
+    with pytest.raises(ExpressirError):
+        expressir.eval_expression(variable, {})
+
+
+def test_eval_call_runs_a_schema_function():
+    source = (
+        "SCHEMA demo;\n"
+        "  FUNCTION add(a : INTEGER; b : INTEGER) : INTEGER;\n"
+        "    RETURN (a + b);\n"
+        "  END_FUNCTION;\n"
+        "END_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    assert expressir.eval_call(schema, "add", [3, 4]) == 7
+    with pytest.raises(ExpressirError):
+        expressir.eval_call(schema, "mystery_fn", [1])
+
+
+def test_eval_rules_check_reports_where_rule_results():
+    source = (
+        "SCHEMA eval_rules_gate;\n"
+        "  ENTITY base;\n"
+        "    code : INTEGER;\n"
+        "  END_ENTITY;\n"
+        "  ENTITY node SUBTYPE OF (base);\n"
+        "    label : STRING;\n"
+        "  WHERE\n"
+        "    named : label <> '';\n"
+        "    check_code : code > 0;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    population = {
+        "instances": [
+            {
+                "id": 1,
+                "records": [{"keyword": "NODE", "params": [{"number": "5"}, "a"]}],
+            },
+            {
+                "id": 2,
+                "records": [{"keyword": "NODE", "params": [{"number": "0"}, ""]}],
+            },
+        ]
+    }
+    checked = expressir.eval_rules_check(schema, population)
+    rows = checked["results"]
+    assert len(rows) == 4
+    assert [(r["instance"], r["rule_id"], r["status"]) for r in rows] == [
+        ("#1", "named", "pass"),
+        ("#1", "check_code", "pass"),
+        ("#2", "named", "fail"),
+        ("#2", "check_code", "fail"),
+    ]
+
+
+def test_eval_population_check_reports_unique_and_where_findings():
+    source = (
+        "SCHEMA pop_demo;\n"
+        "  ENTITY base ABSTRACT SUPERTYPE;\n"
+        "    code : INTEGER;\n"
+        "  END_ENTITY;\n"
+        "  ENTITY material SUBTYPE OF (base);\n"
+        "    UNIQUE u1 : code;\n"
+        "    WHERE nonneg : code >= 0;\n"
+        "  END_ENTITY;\n"
+        "  ENTITY special SUBTYPE OF (material);\n"
+        "  END_ENTITY;\n"
+        "  ENTITY document SUBTYPE OF (base);\n"
+        "    text : STRING;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    duplicate = {
+        "instances": [
+            {"id": 1, "records": [{"keyword": "MATERIAL", "params": [{"number": "9"}]}]},
+            {"id": 2, "records": [{"keyword": "SPECIAL", "params": [{"number": "9"}]}]},
+        ]
+    }
+    findings = expressir.eval_population_check(schema, duplicate)["findings"]
+    assert findings
+    clean = {
+        "instances": [
+            {"id": 1, "records": [{"keyword": "MATERIAL", "params": [{"number": "5"}]}]},
+        ]
+    }
+    assert expressir.eval_population_check(schema, clean)["findings"] == []
+
+
+def test_eval_builtin_calls_the_builtin_table():
+    assert expressir.eval_builtin("ABS", [-5]) == 5
+    assert expressir.eval_builtin("ODD", [7]) == {"logical": "TRUE"}
+    with pytest.raises(ExpressirError):
+        expressir.eval_builtin("NO_SUCH_BUILTIN", [1])
+
+
+def test_schema_compare_and_patch_round_trip_the_delta():
+    base_source = (
+        "SCHEMA demo;\n  ENTITY part;\n    name : STRING;\n"
+        "  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    revised_source = (
+        "SCHEMA demo;\n  ENTITY part;\n    name : STRING;\n    code : INTEGER;\n"
+        "  END_ENTITY;\n  ENTITY bundle;\n  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    base = expressir.parse_schema(base_source)["schemas"][0]
+    revised = expressir.parse_schema(revised_source)["schemas"][0]
+    deltas = expressir.schema_compare(base, revised)
+    ops = [delta["op"] for delta in deltas["deltas"]]
+    assert "added" in ops
+    assert '"bundle"' in json.dumps(deltas)
+    assert '"code"' in json.dumps(deltas)
+
+    patched = expressir.schema_patch(base, deltas)
+    entities = patched["entities"]
+    assert any(entity["id"] == "bundle" for entity in entities)
+    part = next(entity for entity in entities if entity["id"] == "part")
+    assert any(attribute["id"] == "code" for attribute in part["attributes"])
+
+
+def test_session_wire_and_incremental_edit_match_a_fresh_parse():
+    source = (
+        "SCHEMA demo;\n  ENTITY e;\n    a : STRING;\n"
+        "  END_ENTITY;\nEND_SCHEMA;\n"
+    )
+    with expressir.Session(source) as session:
+        assert session.wire() == expressir.parse_schema(source)
+
+        insert_at = source.find("  END_ENTITY;")
+        result = session.apply_edit(insert_at, insert_at, "  b : INTEGER;\n")
+        assert result == {"ok": True}
+        edited = source[:insert_at] + "  b : INTEGER;\n" + source[insert_at:]
+        assert session.wire() == expressir.parse_schema(edited)
+
+        # A broken edit reports ok=false and leaves the session without a
+        # tree; the next edit re-seeds from a full parse.
+        semi = edited.rfind(";")
+        broken = session.apply_edit(semi, semi + 1, "")
+        assert broken["ok"] is False
+        assert broken["error"]
+        with pytest.raises(ExpressirError):
+            session.wire()
+
+        repaired = session.apply_edit(semi, semi, ";")
+        assert repaired == {"ok": True}
+        assert session.wire() == expressir.parse_schema(edited)
+
+        with pytest.raises(ExpressirError):
+            session.apply_edit(0, 99_999, "x")
+        with pytest.raises(ExpressirError):
+            session.apply_edit(4, 2, "x")
+
+    with pytest.raises(ExpressirError):
+        session.wire()
+
+
+def test_session_rejects_unparsable_sources_and_mid_character_spans():
+    with pytest.raises(ExpressirError):
+        expressir.Session("not express at all")
+
+    source = "SCHEMA demo;\n-- Příliš\nEND_SCHEMA;\n"
+    with expressir.Session(source) as session:
+        split = source.encode("utf-8").find("ř".encode("utf-8")) + 1
+        with pytest.raises(ExpressirError):
+            session.apply_edit(split, split + 1, "x")
+
+
+def test_engine_exposes_every_public_operation():
+    from expressir import api
+    from expressir._engine import engine
+
+    missing = [
+        name
+        for name in api.__all__
+        if not hasattr(engine, "session" if name == "Session" else name)
+    ]
+    assert missing == []
+
+
+def test_native_module_exports_the_full_engine_surface():
+    if BACKEND != "pyo3":
+        pytest.skip("ctypes backend: the C ABI is bound in _ffi")
+    from expressir import _native
+    from expressir.api import __all__ as api_exports
+
+    missing = [
+        name
+        for name in api_exports
+        if name != "Session" and not hasattr(_native, name)
+    ]
+    assert missing == []
+    assert hasattr(_native, "Session")
+    assert hasattr(_native, "version")
