@@ -115,6 +115,18 @@ def lsp_inventory(source: str) -> dict:
     return json.loads(engine.lsp_inventory(source))
 
 
+def lsp_symbols(source: str) -> list:
+    """The LSP document-symbol rows (#646): declaration names, kinds,
+    ranges and selection ranges in source order."""
+    return json.loads(engine.lsp_symbols(source))
+
+
+def lsp_rename_edits(source: str, path: str) -> list:
+    """The LSP rename edit rows (#646) for the declaration at ``path``
+    (e.g. ``"document.exp.demo.base"``)."""
+    return json.loads(engine.lsp_rename_edits(source, path))
+
+
 def uos_xml(
     population_wire: dict | str,
     schema_wire: dict | str,
@@ -166,15 +178,169 @@ def parse_population_recovering(source: str) -> dict:
     return json.loads(engine.parse_population_recovering(source))
 
 
+def scan_remarks(source: str, annotations: bool = False) -> list:
+    """Scans an EXPRESS source for remarks; returns the RemarkUnit rows
+    (position, end_position, line, text, tag, format) in source order.
+    ``annotations`` enables the EXPRESSdoc ``---`` / ``(**`` forms."""
+    return json.loads(engine.scan_remarks(source, annotations))
+
+
+def uos_parse(xml: str, schema_wire: dict | str) -> dict:
+    """Parses a clause 9 uos document against a single schema wire
+    (e.g. ``parse_schema(...)["schemas"][0]``) — the ``P28::Uos.parse``
+    surface. Returns the population gate encoding."""
+    return json.loads(engine.uos_parse(xml, _wire(schema_wire)))
+
+
+def document_parse(xml: str) -> dict:
+    """Parses an iso_10303_28 envelope — the ``P28::Document.parse``
+    surface. Returns the express elements, parsed schemas and per-uos
+    populations."""
+    return json.loads(engine.document_parse(xml))
+
+
+def json_schema(schema_wire: dict | str) -> dict:
+    """Renders a single schema wire (e.g. ``parse_schema(...)["schemas"][0]``)
+    as a JSON Schema 2020-12 document."""
+    return json.loads(engine.json_schema(_wire(schema_wire)))
+
+
+def owl(schema_wire: dict | str, base_iri: str | None = None) -> str:
+    """Renders a single schema wire as OWL 2 Turtle. ``base_iri`` None
+    selects the default ``<https://expressir.org/owl/{id}#>`` IRI."""
+    return engine.owl(_wire(schema_wire), base_iri)
+
+
+def interface_dot(
+    repository_wire: dict | str,
+    root_schema: int,
+    options: dict | str | None = None,
+) -> str:
+    """Renders the interface dependency GraphViz DOT text over a resolved
+    repository wire (``resolve(parse_schema(...))``). ``root_schema`` is
+    the root schema's index in ``schemas``. ``options`` is an optional
+    object (or JSON string): ``iface`` (``"both"`` | ``"use"`` | ``"ref"``),
+    ``uf_color``, ``rf_color``, ``depth``, ``prune`` (schema names) and
+    ``version`` (header line)."""
+    options_json = None if options is None else _wire(options)
+    return engine.interface_dot(_wire(repository_wire), int(root_schema), options_json)
+
+
+def eval_expression(
+    expression: dict | str, variables: dict | str | None = None
+) -> object:
+    """Evaluates one expression wire node against a JSON variable map
+    (``name -> value``); returns the result value."""
+    variables_json = "{}" if variables is None else _wire(variables)
+    return json.loads(engine.eval_expression(_wire(expression), variables_json))
+
+
+def eval_call(
+    schema_wire: dict | str, name: str, arguments: list | str | None = None
+) -> object:
+    """Calls a schema function (falling through to the builtin table) by
+    name over JSON arguments; returns the result value."""
+    arguments_json = "[]" if arguments is None else _wire(arguments)
+    return json.loads(engine.eval_call(_wire(schema_wire), name, arguments_json))
+
+
+def eval_rules_check(schema_wire: dict | str, population: dict | str) -> dict:
+    """Checks a population's WHERE rules against a schema wire; returns
+    the RuleResult sequence (``{"results": [...]}``). ``population`` is
+    the population gate encoding (``{"instances": [...]}``)."""
+    return json.loads(
+        engine.eval_rules_check(_wire(schema_wire), _wire(population))
+    )
+
+
+def eval_population_check(schema_wire: dict | str, population: dict | str) -> dict:
+    """Checks a population at population scale (WHERE rules over the
+    subtype hierarchy, UNIQUE rules, global rules); returns
+    ``{"findings": [...]}``."""
+    return json.loads(
+        engine.eval_population_check(_wire(schema_wire), _wire(population))
+    )
+
+
+def eval_builtin(name: str, arguments: list | str | None = None) -> object:
+    """Calls one EXPRESS builtin by name over JSON arguments; returns the
+    result value."""
+    arguments_json = "[]" if arguments is None else _wire(arguments)
+    return json.loads(engine.eval_builtin(name, arguments_json))
+
+
+def schema_compare(base_wire: dict | str, revised_wire: dict | str) -> dict:
+    """Compares two schema wires; returns the delta sequence envelope
+    (``{"deltas": [...]}``) — the input to ``schema_patch``."""
+    return json.loads(
+        engine.schema_compare(_wire(base_wire), _wire(revised_wire))
+    )
+
+
+def schema_patch(base_wire: dict | str, deltas: dict | str) -> dict:
+    """Applies a ``schema_compare`` delta sequence to a base schema wire;
+    returns the revised schema wire."""
+    return json.loads(engine.schema_patch(_wire(base_wire), _wire(deltas)))
+
+
+class Session:
+    """An incremental parse session over one EXPRESS source.
+
+    ``wire()`` returns the model wire JSON ``parse_schema`` returns for
+    the current source; ``apply_edit(start_byte, end_byte, replacement)``
+    replaces the byte range ``[start_byte, end_byte)`` and re-parses
+    incrementally, returning ``{"ok": True}`` or
+    ``{"ok": False, "error": "..."}``. A failed edit leaves the session
+    without a tree (``wire()`` raises) until a later edit repairs it.
+    ``close()`` releases the session; ``Session`` is also a context
+    manager.
+    """
+
+    def __init__(self, source: str):
+        self._session = engine.session(source)
+
+    def apply_edit(self, start_byte: int, end_byte: int, replacement: str) -> dict:
+        """Replaces the bytes ``[start_byte, end_byte)`` of the session's
+        source with ``replacement`` and re-parses incrementally."""
+        return json.loads(
+            self._session.apply_edit(int(start_byte), int(end_byte), replacement)
+        )
+
+    def wire(self) -> dict:
+        """The session's current model wire JSON."""
+        return json.loads(self._session.wire())
+
+    def close(self) -> None:
+        self._session.close()
+
+    def __enter__(self) -> "Session":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
+
 __all__ = [
+    "Session",
     "attach_remarks",
     "check",
     "concat_schema",
     "coverage",
     "diff_population",
+    "document_parse",
+    "eval_builtin",
+    "eval_call",
+    "eval_expression",
+    "eval_population_check",
+    "eval_rules_check",
     "flatten_schema",
     "format",
+    "interface_dot",
+    "json_schema",
     "lsp_inventory",
+    "lsp_rename_edits",
+    "lsp_symbols",
+    "owl",
     "parse_population",
     "parse_population_recovering",
     "parse_schema",
@@ -182,7 +348,11 @@ __all__ = [
     "resolve",
     "round_trip_population",
     "scan_ascii",
+    "scan_remarks",
+    "schema_compare",
+    "schema_patch",
     "type_population",
+    "uos_parse",
     "uos_xml",
     "validate_population",
     "validate_population_semantic",

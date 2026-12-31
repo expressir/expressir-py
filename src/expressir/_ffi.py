@@ -24,8 +24,11 @@ _LIB_NAMES = (
 _C_STRING = ctypes.c_char_p
 _C_INT = ctypes.c_int
 
-#: Every entry point the C ABI exports (expressir-rs `src/ffi/c_express.rs`):
-#: symbol -> argtypes. All return an owned string (`expr_string_free`).
+#: Every string-in/string-out entry point the C ABI exports (expressir-rs
+#: `src/ffi/c_express.rs`): symbol -> argtypes. All return an owned string
+#: (`expr_string_free`). The session handle functions (`expr_session_new` /
+#: `expr_session_apply_edit` / `expr_session_wire` / `expr_session_free`)
+#: take a handle and are bound separately in `load`.
 _ABI_FUNCTIONS = (
     ("expr_parse_schema", (_C_STRING,)),
     ("expr_attach_remarks", (_C_STRING, _C_STRING, _C_INT)),
@@ -44,10 +47,25 @@ _ABI_FUNCTIONS = (
     ("expr_uos_xml", (_C_STRING, _C_STRING, _C_STRING)),
     ("expr_xsd_xml", (_C_STRING,)),
     ("expr_lsp_inventory", (_C_STRING,)),
+    ("expr_lsp_symbols", (_C_STRING,)),
+    ("expr_lsp_rename_edits", (_C_STRING, _C_STRING)),
     ("expr_concat_schema", (_C_STRING, _C_STRING)),
     ("expr_flatten_schema", (_C_STRING, _C_STRING, _C_STRING)),
     ("expr_parse_population_recovering", (_C_STRING,)),
     ("expr_xref", (_C_STRING, _C_STRING)),
+    ("expr_scan_remarks", (_C_STRING, _C_INT)),
+    ("expr_uos_parse", (_C_STRING, _C_STRING)),
+    ("expr_document_parse", (_C_STRING,)),
+    ("expr_json_schema", (_C_STRING,)),
+    ("expr_owl", (_C_STRING, _C_STRING)),
+    ("expr_interface_dot", (_C_STRING, _C_INT, _C_STRING)),
+    ("expr_eval_expression", (_C_STRING, _C_STRING)),
+    ("expr_eval_call", (_C_STRING, _C_STRING, _C_STRING)),
+    ("expr_eval_rules_check", (_C_STRING, _C_STRING)),
+    ("expr_eval_population_check", (_C_STRING, _C_STRING)),
+    ("expr_eval_builtin", (_C_STRING, _C_STRING)),
+    ("expr_schema_compare", (_C_STRING, _C_STRING)),
+    ("expr_schema_patch", (_C_STRING, _C_STRING)),
 )
 
 
@@ -127,6 +145,18 @@ def load() -> ctypes.CDLL:
         fn.argtypes = list(argtypes)
         fn.restype = c_void_p
 
+    # The incremental session handle (expressir-rs#294): the constructor
+    # returns the opaque handle, the other two return an owned string,
+    # and free releases it (NULL and already-freed handles are ignored).
+    lib.expr_session_new.argtypes = [c_char_p]
+    lib.expr_session_new.restype = c_void_p
+    lib.expr_session_apply_edit.argtypes = [c_void_p, ctypes.c_size_t, ctypes.c_size_t, c_char_p]
+    lib.expr_session_apply_edit.restype = c_void_p
+    lib.expr_session_wire.argtypes = [c_void_p]
+    lib.expr_session_wire.restype = c_void_p
+    lib.expr_session_free.argtypes = [c_void_p]
+    lib.expr_session_free.restype = None
+
     _lib = lib
     _version = _borrow(lib.expr_version())
     return lib
@@ -169,3 +199,47 @@ def call(fn, *args: str | int | None) -> str:
 def engine_version() -> str:
     load()
     return _version or ""
+
+
+class CtypesSession:
+    """An incremental parse session over the C ABI's opaque handle.
+
+    `apply_edit` and `wire` return the raw JSON strings the engine emits;
+    `close` releases the handle with `expr_session_free` (idempotent).
+    """
+
+    def __init__(self, source: str):
+        self._handle = None
+        lib = load()
+        handle = lib.expr_session_new(source.encode("utf-8"))
+        if not handle:
+            raise ParseFailed(_last_error() or "expr_session_new returned NULL")
+        self._handle = handle
+
+    def _live_handle(self):
+        if self._handle is None:
+            raise ParseFailed("session is closed")
+        return self._handle
+
+    def apply_edit(self, start_byte: int, end_byte: int, replacement: str) -> str:
+        return call(
+            load().expr_session_apply_edit,
+            self._live_handle(),
+            int(start_byte),
+            int(end_byte),
+            replacement,
+        )
+
+    def wire(self) -> str:
+        return call(load().expr_session_wire, self._live_handle())
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            load().expr_session_free(handle)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # best-effort release during interpreter shutdown
+            pass
