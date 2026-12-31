@@ -26,13 +26,16 @@ _C_INT = ctypes.c_int
 
 #: Every string-in/string-out entry point the C ABI exports (expressir-rs
 #: `src/ffi/c_express.rs`): symbol -> argtypes. All return an owned string
-#: (`expr_string_free`). The session handle functions (`expr_session_new` /
-#: `expr_session_apply_edit` / `expr_session_wire` / `expr_session_free`)
-#: take a handle and are bound separately in `load`.
+#: (`expr_string_free`). The handle functions — the incremental session
+#: (`expr_session_*`), the compiled-set reader (`expr_set_*`) and the
+#: batch compile (`expr_batch_*`) — take opaque handles and are bound
+#: separately in `load`.
 _ABI_FUNCTIONS = (
     ("expr_parse_schema", (_C_STRING,)),
+    ("expr_schema_inventory", (_C_STRING,)),
     ("expr_attach_remarks", (_C_STRING, _C_STRING, _C_INT)),
     ("expr_format", (_C_STRING, _C_INT)),
+    ("expr_format_options", (_C_STRING, _C_INT, _C_INT)),
     ("expr_check", (_C_STRING, _C_STRING)),
     ("expr_resolve", (_C_STRING,)),
     ("expr_round_trip_population", (_C_STRING,)),
@@ -66,6 +69,7 @@ _ABI_FUNCTIONS = (
     ("expr_eval_builtin", (_C_STRING, _C_STRING)),
     ("expr_schema_compare", (_C_STRING, _C_STRING)),
     ("expr_schema_patch", (_C_STRING, _C_STRING)),
+    ("expr_set_write", (_C_STRING, _C_STRING, _C_STRING, _C_STRING)),
 )
 
 
@@ -157,6 +161,41 @@ def load() -> ctypes.CDLL:
     lib.expr_session_free.argtypes = [c_void_p]
     lib.expr_session_free.restype = None
 
+    # The compiled-set reader handle (expressir-rs#301): open returns the
+    # opaque handle, the accessors return owned strings (count returns
+    # the file count, or -1 with the error slot set), and free releases
+    # it (NULL and already-freed handles are ignored).
+    lib.expr_set_open.argtypes = [c_char_p]
+    lib.expr_set_open.restype = c_void_p
+    lib.expr_set_header.argtypes = [c_void_p]
+    lib.expr_set_header.restype = c_void_p
+    lib.expr_set_digest.argtypes = [c_void_p]
+    lib.expr_set_digest.restype = c_void_p
+    lib.expr_set_count.argtypes = [c_void_p]
+    lib.expr_set_count.restype = ctypes.c_int64
+    lib.expr_set_wire_paths.argtypes = [c_void_p]
+    lib.expr_set_wire_paths.restype = c_void_p
+    lib.expr_set_next.argtypes = [c_void_p]
+    lib.expr_set_next.restype = c_void_p
+    lib.expr_set_hydrate_one.argtypes = [c_void_p, c_char_p]
+    lib.expr_set_hydrate_one.restype = c_void_p
+    lib.expr_set_matches_sources.argtypes = [c_void_p, c_char_p]
+    lib.expr_set_matches_sources.restype = c_void_p
+    lib.expr_set_free.argtypes = [c_void_p]
+    lib.expr_set_free.restype = None
+
+    # The batch-compile handle (expressir-rs#301): start returns the
+    # opaque handle, next and write_set return owned strings, and free
+    # releases it (dropping the receiver stops the workers).
+    lib.expr_batch_start.argtypes = [c_char_p, ctypes.c_size_t]
+    lib.expr_batch_start.restype = c_void_p
+    lib.expr_batch_next.argtypes = [c_void_p]
+    lib.expr_batch_next.restype = c_void_p
+    lib.expr_batch_write_set.argtypes = [c_void_p, c_char_p, c_char_p, c_char_p, c_char_p]
+    lib.expr_batch_write_set.restype = c_void_p
+    lib.expr_batch_free.argtypes = [c_void_p]
+    lib.expr_batch_free.restype = None
+
     _lib = lib
     _version = _borrow(lib.expr_version())
     return lib
@@ -237,6 +276,118 @@ class CtypesSession:
         handle, self._handle = self._handle, None
         if handle is not None:
             load().expr_session_free(handle)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # best-effort release during interpreter shutdown
+            pass
+
+
+class CtypesSet:
+    """A compiled-set artifact reader over the C ABI's opaque handle.
+
+    `header`, `digest`, `wire_paths`, `next`, `hydrate_one` and
+    `matches_sources` return the raw JSON/text the engine emits; `count`
+    is the file count; `close` releases the handle with `expr_set_free`
+    (idempotent).
+    """
+
+    def __init__(self, path: str):
+        self._handle = None
+        lib = load()
+        handle = lib.expr_set_open(path.encode("utf-8"))
+        if not handle:
+            raise ParseFailed(_last_error() or "expr_set_open returned NULL")
+        self._handle = handle
+
+    def _live_handle(self):
+        if self._handle is None:
+            raise ParseFailed("set is closed")
+        return self._handle
+
+    def header(self) -> str:
+        return call(load().expr_set_header, self._live_handle())
+
+    def digest(self) -> str:
+        return call(load().expr_set_digest, self._live_handle())
+
+    def count(self) -> int:
+        count = load().expr_set_count(self._live_handle())
+        if count < 0:
+            raise ParseFailed(_last_error() or "expr_set_count returned -1")
+        return int(count)
+
+    def wire_paths(self) -> str:
+        return call(load().expr_set_wire_paths, self._live_handle())
+
+    def next(self) -> str:
+        return call(load().expr_set_next, self._live_handle())
+
+    def hydrate_one(self, wire_path: str) -> str:
+        return call(load().expr_set_hydrate_one, self._live_handle(), wire_path)
+
+    def matches_sources(self, read_paths_json: str) -> str:
+        return call(
+            load().expr_set_matches_sources, self._live_handle(), read_paths_json
+        )
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            load().expr_set_free(handle)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # best-effort release during interpreter shutdown
+            pass
+
+
+class CtypesBatchStream:
+    """A running batch compile over the C ABI's opaque handle.
+
+    `next` and `write_set` return the raw JSON strings the engine emits;
+    `close` releases the handle with `expr_batch_free` (idempotent) and
+    stops the workers.
+    """
+
+    def __init__(self, jobs_json: str, workers: int = 0):
+        self._handle = None
+        lib = load()
+        handle = lib.expr_batch_start(jobs_json.encode("utf-8"), int(workers))
+        if not handle:
+            raise ParseFailed(_last_error() or "expr_batch_start returned NULL")
+        self._handle = handle
+
+    def _live_handle(self):
+        if self._handle is None:
+            raise ParseFailed("batch stream is closed")
+        return self._handle
+
+    def next(self) -> str:
+        return call(load().expr_batch_next, self._live_handle())
+
+    def write_set(
+        self,
+        out_path: str,
+        read_paths_json: str,
+        expressir_version: str | None = None,
+        grammar_digest: str | None = None,
+    ) -> str:
+        return call(
+            load().expr_batch_write_set,
+            self._live_handle(),
+            out_path,
+            read_paths_json,
+            expressir_version,
+            grammar_digest,
+        )
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            load().expr_batch_free(handle)
 
     def __del__(self):
         try:

@@ -1,15 +1,17 @@
 # expressir-python
 
 Python runtime for [Expressir](https://github.com/expressir/expressir):
-EXPRESS schema parse, remark attach and scan, format, check and resolve;
-the ISO 10303-21 population (parse, validate, recovery, round trip, diff,
-tagged-value wire, typing, clause 12 semantic validation); SHTOLO
-flatten and concat; coverage; the XSD, ISO 10303-28 uos and JSON Schema
-writers plus OWL Turtle and interface GraphViz DOT; the ISO 10303-28 uos
-and document readers; the evaluator (expressions, schema function calls,
-WHERE rules, population check, builtins); schema compare/patch; the
-incremental parse session; the cross-reference report; ASCII scan; and
-the LSP navigation/symbols/rename rows — through the
+EXPRESS schema parse (the model wire and the compact declaration
+inventory), remark attach and scan, format (with options), check and
+resolve; the ISO 10303-21 population (parse, validate, recovery, round
+trip, diff, tagged-value wire, typing, clause 12 semantic validation);
+SHTOLO flatten and concat; coverage; the XSD, ISO 10303-28 uos and JSON
+Schema writers plus OWL Turtle and interface GraphViz DOT; the ISO
+10303-28 uos and document readers; the evaluator (expressions, schema
+function calls, WHERE rules, population check, builtins); schema
+compare/patch; the incremental parse session; compiled sets and batch
+compile; the cross-reference report; ASCII scan; and the LSP
+navigation/symbols/rename rows — through the
 [expressir-rs](https://github.com/expressir/expressir-rs) C ABI, the same
 engine the ruby, rust, wasm, and TypeScript runtimes use.
 
@@ -24,6 +26,10 @@ print(expressir.scan_remarks(source))
 
 inventory = expressir.parse_population("ISO-10303-21; ...;")
 verdict = expressir.validate_population(["E"], population_source)
+
+# compact declaration inventory and the formatter's full flag pair
+compact = expressir.schema_inventory(source)
+plain = expressir.format_options(attached, no_remarks=True, keep_untagged_remarks=True)
 
 # SHTOLO longform, coverage, XSD, uos, LSP navigation inventory
 longform = expressir.flatten_schema(repo_wire, "mim", "mim_long")
@@ -50,28 +56,47 @@ patched = expressir.schema_patch(base_schema, deltas)
 with expressir.Session(source) as session:
     print(session.wire())
     print(session.apply_edit(start_byte, end_byte, "  b : INTEGER;\n"))
+
+# compiled sets: write, read back, hydrate one file, check sources
+header = expressir.set_write(files, "set.exscs")
+with expressir.Set("set.exscs") as compiled:
+    print(compiled.wire_paths(), compiled.digest())
+    print(compiled.hydrate_one("demo.exp"))
+
+# batch compile: concurrent jobs, then write the set in job order
+with expressir.BatchStream([["demo.exp", "demo.exp"]], workers=4) as stream:
+    while (outcome := stream.next()) is not None:
+        print(outcome)
+    print(stream.write_set("batch.exscs", {"demo.exp": "demo.exp"}))
 ```
 
 ## Exported surface
 
 | Area | Functions |
 |---|---|
-| Schema | `parse_schema`, `attach_remarks`, `format`, `check`, `resolve`, `flatten_schema`, `concat_schema`, `coverage`, `scan_ascii`, `scan_remarks`, `xsd_xml`, `json_schema`, `owl`, `interface_dot` |
+| Schema | `parse_schema`, `schema_inventory`, `attach_remarks`, `format`, `format_options`, `check`, `resolve`, `flatten_schema`, `concat_schema`, `coverage`, `scan_ascii`, `scan_remarks`, `xsd_xml`, `json_schema`, `owl`, `interface_dot` |
 | Population | `parse_population`, `validate_population`, `parse_population_recovering`, `round_trip_population`, `population_wire_json`, `diff_population`, `type_population`, `validate_population_semantic`, `uos_xml`, `uos_parse`, `document_parse`, `xref` |
 | Evaluator | `eval_expression`, `eval_call`, `eval_rules_check`, `eval_population_check`, `eval_builtin` |
 | Schema diff | `schema_compare`, `schema_patch` |
 | LSP | `lsp_inventory`, `lsp_symbols`, `lsp_rename_edits` |
 | Session | `Session` (`wire`, `apply_edit`, `close`; context manager) |
+| Compiled sets | `set_write`, `Set` (`header`, `digest`, `count`, `wire_paths`, `next`, `hydrate_one`, `matches_sources`, `close`; context manager), `BatchStream` (`next`, `write_set`, `close`; context manager) |
 | Engine | `engine_version`, `BACKEND`, `load`, `ExpressirError`, `ParseFailed` |
 
-All 40 `expr_*` entry points of the expressir-rs C ABI (v2.5.32) are
-projected: the 36 string-in/string-out functions plus the incremental
-session (`Session`, over the 4 `expr_session_*` handle functions).
+All 56 `expr_*` entry points of the expressir-rs C ABI (v2.5.34) are
+projected: the 39 string-in/string-out functions (including
+`set_write`) plus the incremental session (`Session`, over the 4
+`expr_session_*` functions), the compiled-set reader (`Set`, over the 9
+`expr_set_*` functions) and batch compile (`BatchStream`, over the 4
+`expr_batch_*` functions).
 Input-shape notes: `xsd_xml`, `json_schema`, `owl` and `uos_parse` take
 a single schema wire (`parse_schema(...)["schemas"][0]`); `coverage`
 takes an attached wire (`attach_remarks` first); `uos_xml` takes the
 wire from `population_wire_json`; `interface_dot` takes a resolved
-repository wire (`resolve(parse_schema(...))`).
+repository wire (`resolve(parse_schema(...))`); `set_write` takes
+`{"wire_path", "source_sha", "wire_json"}` entries (`wire_json` is the
+wire JSON text) and `Set.matches_sources` maps wire path -> physical
+source path.
 
 The audit against the Ruby core (`Expressir::Core`) and the remaining
 gaps that need new Rust exports are recorded in
@@ -99,9 +124,9 @@ One core (`expressir-rs`), many tiers: rust (this ABI's home), C
 python (here). Every tier exposes the same operations over the
 model-hash wire JSON and the Part 21 exchange structure. The PyO3
 native module wraps the complete C ABI (`py_express.rs`, plus the
-`Session` class for the incremental session handle); the engine
-dispatches each operation through `_native`. The ctypes path through
-`_ffi` binds the same C ABI entry points and remains the source-build /
-pure-wheel fallback (`EXPRESSIR_CDYLIB` or a local cargo build), so
-both paths share one library and one error contract.
+`Session`, `Set` and `BatchStream` classes for the handle functions);
+the engine dispatches each operation through `_native`. The ctypes path
+through `_ffi` binds the same C ABI entry points and remains the
+source-build / pure-wheel fallback (`EXPRESSIR_CDYLIB` or a local cargo
+build), so both paths share one library and one error contract.
 See [expressir.org](https://expressir.org).
