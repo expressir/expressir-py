@@ -942,3 +942,131 @@ def test_native_module_exports_the_full_engine_surface():
     for name in classes:
         assert hasattr(_native, name)
     assert hasattr(_native, "version")
+
+
+SHACL_FIXTURES = (
+    "annex_h_schema",
+    "battery_passport",
+    "constructs",
+    "cross_schema_use",
+    "ifc_sample",
+    "managed_model_sample",
+)
+SHACL_CUSTOM_BASE = "https://example.org/x#"
+
+
+def test_shacl_and_jsonld_match_the_ruby_canonical_fixtures():
+    """Byte-identical SHACL Turtle/JSON-LD and JSON-LD context against
+    the Ruby canonical bytes on the shared fixtures (the vertical
+    profile schemas, Annex H, a construct-rich schema and a
+    cross-schema USE/REFERENCE pair)."""
+    fixtures = pathlib.Path(__file__).parent / "fixtures" / "shacl"
+    for stem in SHACL_FIXTURES:
+        source = (fixtures / f"{stem}.exp").read_text()
+        wire = expressir.parse_schema(source)
+        schema = wire["schemas"][0]
+        assert expressir.shacl(wire) == (fixtures / f"{stem}.turtle").read_text(), stem
+        assert (
+            expressir.shacl(wire, SHACL_CUSTOM_BASE)
+            == (fixtures / f"{stem}.custom.turtle").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, format="jsonld")
+            == (fixtures / f"{stem}.jsonld").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, SHACL_CUSTOM_BASE, "jsonld")
+            == (fixtures / f"{stem}.custom.jsonld").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, SHACL_CUSTOM_BASE, "jsonld", pretty=False)
+            == (fixtures / f"{stem}.custom.compact.jsonld").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, format="context")
+            == (fixtures / f"{stem}.context.json").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, SHACL_CUSTOM_BASE, "context")
+            == (fixtures / f"{stem}.custom.context.json").read_text()
+        ), stem
+        assert (
+            expressir.shacl(wire, SHACL_CUSTOM_BASE, "context", pretty=False)
+            == (fixtures / f"{stem}.custom.context.compact.json").read_text()
+        ), stem
+        assert (
+            expressir.jsonld(wire) == (fixtures / f"{stem}.context.json").read_text()
+        ), stem
+        if stem != "cross_schema_use":
+            # A lone schema node renders the same bytes when there are
+            # no sibling schemas to resolve interfaces against.
+            assert expressir.shacl(schema) == (fixtures / f"{stem}.turtle").read_text(), stem
+            assert (
+                expressir.jsonld(schema) == (fixtures / f"{stem}.context.json").read_text()
+            ), stem
+
+
+def test_shacl_resolves_interfaces_over_an_expfile_wire_only():
+    source = (
+        "SCHEMA user;\n"
+        "  USE FROM base;\n"
+        "  ENTITY e;\n"
+        "    length : measure;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+        "SCHEMA base;\n"
+        "  TYPE measure = REAL;\n"
+        "  END_TYPE;\n"
+        "END_SCHEMA;\n"
+    )
+    wire = expressir.parse_schema(source)
+    resolved = expressir.shacl(wire)
+    assert "sh:path ex:length ;\n        sh:datatype xsd:double" in resolved
+    lone = expressir.shacl(wire["schemas"][0])
+    assert "sh:path ex:length ;\n        sh:class ex:measure" in lone
+
+
+def test_shacl_options_and_errors():
+    source = (
+        "SCHEMA demo;\n"
+        "  TYPE color = ENUMERATION OF (red, green);\n"
+        "  END_TYPE;\n"
+        "  ENTITY thing;\n"
+        "    label : STRING;\n"
+        "    tint : color;\n"
+        "  END_ENTITY;\n"
+        "END_SCHEMA;\n"
+    )
+    schema = expressir.parse_schema(source)["schemas"][0]
+    turtle = expressir.shacl(schema)
+    assert turtle.startswith("@prefix ex: <https://expressir.org/owl/demo#> .")
+    assert "ex:thingShape a sh:NodeShape" in turtle
+    assert 'sh:in ( "red" "green" )' in turtle
+    custom = expressir.shacl(schema, SHACL_CUSTOM_BASE)
+    assert custom.startswith("@prefix ex: <https://example.org/x#> .")
+    assert expressir.shacl(schema, format=None) == turtle
+    assert expressir.shacl(schema, format="turtle") == turtle
+    assert expressir.shacl(schema, format="TURTLE") == turtle
+
+    shapes = json.loads(expressir.shacl(schema, SHACL_CUSTOM_BASE, "jsonld"))
+    assert shapes["@context"]["ex"] == SHACL_CUSTOM_BASE
+    assert shapes["@graph"][0]["@id"] == "ex:thingShape"
+    compact = expressir.shacl(schema, format="jsonld", pretty=False)
+    assert "\n" not in compact
+    assert json.loads(compact) == json.loads(expressir.shacl(schema, format="jsonld"))
+
+    context = json.loads(expressir.shacl(schema, format="context"))
+    assert context["@context"]["@vocab"] == "https://expressir.org/owl/demo#"
+    assert context["@context"]["tint"] == "ex:tint"
+    assert context["@context"]["red"] == "ex:red"
+    assert expressir.jsonld(schema) == expressir.shacl(schema, format="context")
+    compact_context = expressir.jsonld(schema, pretty=False)
+    assert "\n" not in compact_context
+    assert json.loads(compact_context) == context
+
+    with pytest.raises(ExpressirError):
+        expressir.shacl(schema, format="yaml")
+    with pytest.raises(ExpressirError):
+        expressir.shacl("{not json")
+    with pytest.raises(ExpressirError):
+        expressir.jsonld("{not json")
