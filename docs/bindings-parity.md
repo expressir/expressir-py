@@ -9,7 +9,7 @@ Audited at the pins this package ships:
 | Tier | Version | Engine |
 |---|---|---|
 | Ruby (core) | expressir 2.5.39 | ext `expressir_core` over expressir-rs v2.5.24 (`ext/expressir_core/src/lib.rs`) |
-| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`4e0a28d`, PR #321 on `feat/1093-shacl-jsonld-profiles`) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
+| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`b3a63c4`, PR #321 merged to `main`) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
 | Python (this package) | expressir 2.5.26 | `expressir._native` (full PyO3 surface + `Session`, `Set`, `BatchStream`) with `_ffi` ctypes over the same `expr_*` C ABI as the source-build fallback |
 | TypeScript (`expressir-ts`) | @expressir/expressir 2.5.7 | vendored wasm built from the same v2.5.29 commit |
 
@@ -84,7 +84,7 @@ marks the SHACL/JSON-LD surface of expressir#1093 (expressir-rs PR #321).
 
 ## What the expressir#1093 PR exposes (Python)
 
-Engines: expressir-rs PR #321 (`4e0a28d`) adds the SHACL 1.0 and
+Engines: expressir-rs PR #321 (merged as `b3a63c4`) adds the SHACL 1.0 and
 JSON-LD emitters to the core and exports them as `expr_shacl` /
 `expr_jsonld` (C ABI), `shacl` / `jsonld` (PyO3 and wasm) and
 `shacl` / `jsonld` (CLI). This package projects `shacl` and `jsonld`

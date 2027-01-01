@@ -88,7 +88,8 @@ with expressir.BatchStream([["demo.exp", "demo.exp"]], workers=4) as stream:
 | Engine | `engine_version`, `BACKEND`, `load`, `ExpressirError`, `ParseFailed` |
 
 All 58 engine `expr_*` entry points of the expressir-rs C ABI (v2.5.37 +
-the expressir#1093 SHACL/JSON-LD exports, PR #321) are projected: the
+the expressir#1093 SHACL/JSON-LD exports merged in expressir-rs PR #321,
+`b3a63c4`) are projected: the
 41 string-in/string-out functions (including `set_write` and the new
 `expr_shacl`/`expr_jsonld`) plus the incremental session (`Session`,
 over the 4 `expr_session_*` functions), the compiled-set reader (`Set`,
