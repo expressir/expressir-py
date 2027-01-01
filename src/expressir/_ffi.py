@@ -61,6 +61,8 @@ _ABI_FUNCTIONS = (
     ("expr_document_parse", (_C_STRING,)),
     ("expr_json_schema", (_C_STRING,)),
     ("expr_owl", (_C_STRING, _C_STRING)),
+    ("expr_shacl", (_C_STRING, _C_STRING, _C_STRING, _C_INT)),
+    ("expr_jsonld", (_C_STRING, _C_STRING, _C_INT)),
     ("expr_interface_dot", (_C_STRING, _C_INT, _C_STRING)),
     ("expr_eval_expression", (_C_STRING, _C_STRING)),
     ("expr_eval_call", (_C_STRING, _C_STRING, _C_STRING)),

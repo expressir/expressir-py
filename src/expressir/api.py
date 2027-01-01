@@ -234,6 +234,36 @@ def owl(schema_wire: dict | str, base_iri: str | None = None) -> str:
     return engine.owl(_wire(schema_wire), base_iri)
 
 
+def shacl(
+    schema_wire: dict | str,
+    base_iri: str | None = None,
+    format: str | None = "turtle",
+    pretty: bool = True,
+) -> str:
+    """Renders a single schema wire (e.g. ``parse_schema(...)["schemas"][0]``)
+    — or an ExpFile wire, whose first schema is rendered with its
+    siblings resolving ``USE``/``REFERENCE FROM`` interface items — as a
+    SHACL 1.0 shapes graph (the Ruby ``Interop::Shacl``). ``format``
+    selects the serialization: ``"turtle"`` (default, the shapes graph
+    in Turtle), ``"jsonld"`` (the shapes graph as JSON-LD) or
+    ``"context"`` (the JSON-LD ``@context`` document). ``base_iri``
+    None selects the default ``<https://expressir.org/owl/{id}#>`` IRI;
+    ``pretty`` selects pretty-printed JSON for the JSON formats."""
+    return engine.shacl(_wire(schema_wire), base_iri, format, pretty)
+
+
+def jsonld(
+    schema_wire: dict | str,
+    base_iri: str | None = None,
+    pretty: bool = True,
+) -> str:
+    """Renders a schema wire as the JSON-LD ``@context`` document (the
+    Ruby ``Interop::JsonLd.export`` / ``Interop::Shacl.export_context``).
+    ``base_iri`` None selects the default ``<https://expressir.org/owl/{id}#>``
+    IRI; ``pretty`` selects pretty-printed JSON."""
+    return engine.jsonld(_wire(schema_wire), base_iri, pretty)
+
+
 def interface_dot(
     repository_wire: dict | str,
     root_schema: int,
@@ -482,6 +512,7 @@ __all__ = [
     "format_options",
     "interface_dot",
     "json_schema",
+    "jsonld",
     "lsp_inventory",
     "lsp_rename_edits",
     "lsp_symbols",
@@ -498,6 +529,7 @@ __all__ = [
     "schema_inventory",
     "schema_patch",
     "set_write",
+    "shacl",
     "type_population",
     "uos_parse",
     "uos_xml",

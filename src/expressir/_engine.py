@@ -148,6 +148,20 @@ class _Abi:
     def owl(self, schema_json: str, base_iri: str | None) -> str:
         return call(load().expr_owl, schema_json, base_iri)
 
+    def shacl(
+        self,
+        schema_json: str,
+        base_iri: str | None,
+        format: str | None,
+        pretty: bool,
+    ) -> str:
+        return call(
+            load().expr_shacl, schema_json, base_iri, format, int(pretty)
+        )
+
+    def jsonld(self, schema_json: str, base_iri: str | None, pretty: bool) -> str:
+        return call(load().expr_jsonld, schema_json, base_iri, int(pretty))
+
     def interface_dot(self, repository_json: str, root_schema: int, options_json: str | None) -> str:
         return call(load().expr_interface_dot, repository_json, int(root_schema), options_json)
 
@@ -398,6 +412,18 @@ class _NativeEngine:
 
     def owl(self, schema_json: str, base_iri: str | None) -> str:
         return self._call("owl", schema_json, base_iri)
+
+    def shacl(
+        self,
+        schema_json: str,
+        base_iri: str | None,
+        format: str | None,
+        pretty: bool,
+    ) -> str:
+        return self._call("shacl", schema_json, base_iri, format, pretty)
+
+    def jsonld(self, schema_json: str, base_iri: str | None, pretty: bool) -> str:
+        return self._call("jsonld", schema_json, base_iri, pretty)
 
     def interface_dot(self, repository_json: str, root_schema: int, options_json: str | None) -> str:
         return self._call("interface_dot", repository_json, root_schema, options_json)
