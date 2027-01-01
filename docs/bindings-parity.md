@@ -9,7 +9,7 @@ Audited at the pins this package ships:
 | Tier | Version | Engine |
 |---|---|---|
 | Ruby (core) | expressir 2.5.39 | ext `expressir_core` over expressir-rs v2.5.24 (`ext/expressir_core/src/lib.rs`) |
-| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`b3a63c4`, PR #321 merged to `main`) + EXPRESS-G (`27013a9`, PR #324 pending merge) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
+| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`b3a63c4`, PR #321 merged to `main`) + OWL 2 parity (PR #326 merged to `main`) + EXPRESS-G (`000cd12`, PR #324 pending merge) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
 | Python (this package) | expressir 2.5.26 | `expressir._native` (full PyO3 surface + `Session`, `Set`, `BatchStream`) with `_ffi` ctypes over the same `expr_*` C ABI as the source-build fallback |
 | TypeScript (`expressir-ts`) | @expressir/expressir 2.5.7 | vendored wasm built from the same v2.5.29 commit |
 
@@ -98,7 +98,8 @@ fixtures committed under `tests/fixtures/shacl/`.
 
 ## What the expressir#1092 PR exposes (Python)
 
-Engine: expressir-rs PR #324 (branch commit `27013a9`) adds the
+Engine: expressir-rs PR #324 (branch commit `000cd12`, rebased onto
+`270673d` with the PR #326 OWL 2 parity fix) adds the
 EXPRESS-G (ISO 10303-11 Annex D) DIM 0.2 emitters and the etassia
 renderer bridge to the core and exports them as `expr_expressg_entity`,
 `expr_expressg_schema`, `expr_expressg_pages`, `expr_expressg_render`

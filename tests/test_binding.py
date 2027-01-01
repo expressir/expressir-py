@@ -1098,7 +1098,13 @@ def test_expressg_entity_matches_the_ruby_goldens():
         _assert_expressg_golden(
             expressir.expressg_entity(_expressg_wire(stem)), f"{stem}.entity.json"
         )
-    for stem in ("features", "decl", "simples"):
+    for stem in (
+        "features",
+        "decl",
+        "simples",
+        "annex_d_branches",
+        "annex_d_constraints",
+    ):
         _assert_expressg_golden(
             expressir.expressg_entity(_expressg_wire(stem)), f"{stem}.entity.json"
         )
