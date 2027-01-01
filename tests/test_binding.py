@@ -7,6 +7,7 @@ native PyO3 module and the ctypes C ABI) — every surface here is
 exercised on both.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -1342,3 +1343,205 @@ def test_expressg_render_typed_errors():
             expressir.ExpressgRenderError, match="etassia render failed \\(exit 2\\)"
         ):
             expressir.expressg_render(document, options=env)
+
+# --- SARIF 2.1.0 and clause-cited validation receipts (expressir#1102) ---
+
+SARIF_TOOL_VERSION = "2.5.54"
+
+
+def _wire_with_file(source, path):
+    wire = expressir.parse_schema(source)
+    wire["schemas"][0]["file"] = path
+    return wire
+
+
+def test_sarif_matches_the_ruby_canonical_fixtures():
+    fixtures = pathlib.Path(__file__).parent / "fixtures" / "sarif"
+    for stem in ("clean_schema", "constructs", "rich_violations", "unresolved_use"):
+        source = (fixtures / f"{stem}.exp").read_text()
+        wire = _wire_with_file(source, f"{stem}.exp")
+        sources = {f"{stem}.exp": source}
+        sarif = expressir.check_sarif(
+            wire, tool_version=SARIF_TOOL_VERSION, sources=sources
+        )
+        assert sarif == (fixtures / f"{stem}.sarif").read_text(), stem
+        noded = expressir.check_sarif(
+            wire,
+            tool_version=SARIF_TOOL_VERSION,
+            sources=sources,
+            node_regions=True,
+        )
+        assert noded == (fixtures / f"{stem}.nodes.sarif").read_text(), stem
+        # The check() findings render the same document.
+        assert (
+            expressir.check_sarif(
+                wire,
+                findings=expressir.check(wire),
+                tool_version=SARIF_TOOL_VERSION,
+                sources=sources,
+            )
+            == sarif
+        )
+
+    source = (fixtures / "dialect_1994.exp").read_text()
+    wire = _wire_with_file(source, "dialect_1994.exp")
+    sources = {"dialect_1994.exp": source}
+    sarif = expressir.check_sarif(
+        wire, dialect="1994", tool_version=SARIF_TOOL_VERSION, sources=sources
+    )
+    assert sarif == (fixtures / "dialect_1994.1994.sarif").read_text()
+    noded = expressir.check_sarif(
+        wire,
+        dialect="1994",
+        tool_version=SARIF_TOOL_VERSION,
+        sources=sources,
+        node_regions=True,
+    )
+    assert noded == (fixtures / "dialect_1994.1994.nodes.sarif").read_text()
+
+
+def test_sarif_options_and_errors():
+    source = "SCHEMA demo; USE FROM missing_schema; ENTITY e; x : STRING; END_ENTITY; END_SCHEMA;\n"
+    wire = _wire_with_file(source, "demo.exp")
+    compact = expressir.check_sarif(
+        wire,
+        tool_version="9.9.9",
+        sources={"demo.exp": source},
+        pretty=False,
+        node_regions=True,
+    )
+    assert "\n" not in compact
+    doc = json.loads(compact)
+    assert doc["runs"][0]["tool"]["driver"]["version"] == "9.9.9"
+    assert doc["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"][
+        "startLine"
+    ] == 1
+    assert expressir.check_sarif(wire, dialect="1994", pretty=False)
+    with pytest.raises(ExpressirError):
+        expressir.check_sarif("{not json")
+    with pytest.raises(ExpressirError):
+        expressir.check_sarif(wire, findings="{not json")
+
+
+RECEIPT_CASES = (
+    ("clean_schema", ["clean_schema"], None),
+    ("constructs", ["constructs"], None),
+    ("dialect_1994", ["dialect_1994"], "10303-11:1994"),
+    ("rich_violations", ["rich_violations"], None),
+    ("two_files", ["clean_schema", "unresolved_use"], None),
+    ("unresolved_use", ["unresolved_use"], None),
+)
+
+
+def test_receipts_match_the_ruby_canonical_fixtures():
+    fixtures = pathlib.Path(__file__).parent / "fixtures" / "receipt"
+    for stem, names, dialect in RECEIPT_CASES:
+        golden_text = (fixtures / f"{stem}.receipt.json").read_text()
+        version = json.loads(golden_text)["tool"]["version"]
+        files = [
+            {
+                "path": f"{name}.exp",
+                "source": (fixtures / f"{name}.exp").read_text(),
+            }
+            for name in names
+        ]
+        receipt = expressir.receipt_build(
+            files, dialect=dialect, tool_version=version
+        )
+        assert expressir.receipt_canonical(receipt) == golden_text, stem
+        report = expressir.receipt_verify(golden_text, files=files)
+        assert (
+            expressir.receipt_canonical(report)
+            == (fixtures / f"{stem}.verify.json").read_text()
+        ), stem
+
+
+def test_receipt_canonical_digest_and_clause_citations():
+    assert (
+        expressir.receipt_canonical({"b": 1, "a": [{"z": 0, "y": 1}]})
+        == '{"a":[{"y":1,"z":0}],"b":1}'
+    )
+    assert (
+        expressir.receipt_digest({"b": 1, "a": 2})
+        == hashlib.sha256(b'{"a":2,"b":1}').hexdigest()
+    )
+    source = "SCHEMA demo;\n  USE FROM missing_schema;\n  ENTITY e; x : STRING; END_ENTITY;\nEND_SCHEMA;\n"
+    receipt = expressir.receipt_build(
+        [{"path": "demo.exp", "source": source}], tool_version="9.9.9"
+    )
+    finding = receipt["findings"][0]
+    assert finding["id"] == "check_unresolved_ref"
+    assert finding["clause"] == "10.2, 12.7.1"
+    assert finding["line"] == 2 and finding["column"] == 3
+    assert finding["path"] == "demo.exp"
+    assert receipt["summary"] == {
+        "errors": 2,
+        "warnings": 0,
+        "notes": 0,
+        "total": 2,
+        "ok": False,
+    }
+    assert (
+        expressir.receipt_digest({k: v for k, v in receipt.items() if k != "receipt_digest"})
+        == receipt["receipt_digest"]
+    )
+    with pytest.raises(ExpressirError):
+        expressir.receipt_canonical("{not json")
+    with pytest.raises(ExpressirError):
+        expressir.receipt_build([])
+    with pytest.raises(ExpressirError):
+        expressir.receipt_build(
+            [{"path": "demo.exp", "source": source}], dialect="bogus"
+        )
+
+
+def test_receipt_signing_boundary_and_verification_errors():
+    fixtures = pathlib.Path(__file__).parent / "fixtures" / "receipt"
+    golden_text = (fixtures / "unresolved_use.receipt.json").read_text()
+    receipt = json.loads(golden_text)
+    files = [
+        {
+            "path": "unresolved_use.exp",
+            "source": (fixtures / "unresolved_use.exp").read_text(),
+        }
+    ]
+
+    # The signature covers the canonical unsigned receipt.
+    assert expressir.receipt_signature_bytes(receipt) == golden_text
+    signature = base64.b64encode(bytes(64)).decode()
+    signed = expressir.receipt_attach_signature(receipt, signature)
+    assert signed["signature"] == {"alg": "ed25519", "value": signature}
+    assert expressir.receipt_signature_bytes(signed) == golden_text
+
+    verified = expressir.receipt_verify(signed, files, signature_valid=True)
+    assert verified["verified"] is True
+    assert verified["checks"]["signature"] == "verified"
+    assert verified["checks"]["receipt_digest"] == "ok"
+    assert verified["checks"]["findings"] == "match"
+    assert verified["checks"]["summary"] == "match"
+
+    rejected = expressir.receipt_verify(signed, files, signature_valid=False)
+    assert rejected["verified"] is False
+    assert rejected["checks"]["signature"] == "invalid"
+
+    no_key = expressir.receipt_verify(signed, files)
+    assert no_key["checks"]["signature"] == "missing_key"
+
+    unsigned = expressir.receipt_verify(golden_text, files, verify_signature=True)
+    assert unsigned["checks"]["signature"] == "unsigned"
+
+    missing = expressir.receipt_verify(golden_text)
+    assert missing["checks"]["files"][0]["status"] == "missing"
+    assert missing["checks"]["findings"] == "skipped"
+
+    tampered = json.loads(golden_text)
+    tampered["findings"][0]["message"] = "rewritten"
+    report = expressir.receipt_verify(tampered, files)
+    assert report["verified"] is False
+    assert report["checks"]["receipt_digest"] == "mismatch"
+    assert report["checks"]["findings"] == "mismatch"
+
+    with pytest.raises(ExpressirError):
+        expressir.receipt_verify("{not json")
+    with pytest.raises(ExpressirError):
+        expressir.receipt_attach_signature("{not json", signature)

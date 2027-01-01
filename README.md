@@ -85,6 +85,7 @@ with expressir.BatchStream([["demo.exp", "demo.exp"]], workers=4) as stream:
 | Area | Functions |
 |---|---|
 | Schema | `parse_schema`, `schema_inventory`, `attach_remarks`, `format`, `format_options`, `check`, `resolve`, `flatten_schema`, `concat_schema`, `coverage`, `scan_ascii`, `scan_remarks`, `xsd_xml`, `json_schema`, `owl`, `shacl`, `jsonld`, `expressg_entity`, `expressg_schema`, `expressg_pages`, `expressg_render`, `interface_dot` |
+| SARIF & receipts | `check_sarif`, `receipt_canonical`, `receipt_digest`, `receipt_build`, `receipt_signature_bytes`, `receipt_attach_signature`, `receipt_verify` |
 | Population | `parse_population`, `validate_population`, `parse_population_recovering`, `round_trip_population`, `population_wire_json`, `diff_population`, `type_population`, `validate_population_semantic`, `uos_xml`, `uos_parse`, `document_parse`, `xref` |
 | Evaluator | `eval_expression`, `eval_call`, `eval_rules_check`, `eval_population_check`, `eval_builtin` |
 | Schema diff | `schema_compare`, `schema_patch` |
@@ -93,17 +94,35 @@ with expressir.BatchStream([["demo.exp", "demo.exp"]], workers=4) as stream:
 | Compiled sets | `set_write`, `Set` (`header`, `digest`, `count`, `wire_paths`, `next`, `hydrate_one`, `matches_sources`, `close`; context manager), `BatchStream` (`next`, `write_set`, `close`; context manager) |
 | Engine | `engine_version`, `BACKEND`, `load`, `ExpressirError`, `ParseFailed`, `ExpressgRenderError`, `ExpressgInvalidDocumentError`, `ExpressgUnavailableError`, `ExpressgUnsupportedError` |
 
-All 62 engine `expr_*` entry points of the expressir-rs C ABI (v2.5.37 +
+All 69 engine `expr_*` entry points of the expressir-rs C ABI (v2.5.37 +
 the expressir#1093 SHACL/JSON-LD exports merged in expressir-rs PR #321,
-`b3a63c4`, and the expressir#1092 EXPRESS-G exports in expressir-rs PR
-#324) are projected: the
-45 string-in/string-out functions (including `set_write`,
-`expr_shacl`/`expr_jsonld` and the four EXPRESS-G entries
+`b3a63c4`, the expressir#1092 EXPRESS-G exports in expressir-rs PR #324,
+and the expressir#1102 SARIF/receipt exports in expressir-rs PR #325) are
+projected: the 52 string-in/string-out functions (including `set_write`,
+`expr_shacl`/`expr_jsonld`, the four EXPRESS-G entries
 `expr_expressg_entity` / `expr_expressg_schema` / `expr_expressg_pages`
-/ `expr_expressg_render`) plus the incremental session (`Session`,
+/ `expr_expressg_render`, and the seven SARIF/receipt entries) plus the
+incremental session (`Session`,
 over the 4 `expr_session_*` functions), the compiled-set reader (`Set`,
 over the 9 `expr_set_*` functions) and batch compile (`BatchStream`,
 over the 4 `expr_batch_*` functions).
+Input-shape notes: `check_sarif(wire, findings=None, dialect=None, *,
+tool_version=None, cwd=None, sources=None, pretty=True,
+node_regions=False)` returns the SARIF 2.1.0 JSON text (findings None runs
+the core checker; `sources` maps each schema `file` path to its source
+text for regions; `pretty=False` emits compact JSON; `node_regions=True`
+marks the core checker's offending nodes); `receipt_build(files, *,
+dialect=None, tool_version=None, grammar_digest=None, generated_at=None)`
+takes `[{"path", "source"}]` (or `{path: source}`) and returns the parsed
+canonical receipt (`receipt_canonical(receipt)` gives the exact bytes);
+`receipt_signature_bytes(receipt)` is the exact UTF-8 bytes an Ed25519
+signature covers (the core adds no crypto dependency — sign/verify with
+the host's crypto library and pass `receipt_attach_signature(receipt,
+signature)` / `receipt_verify(receipt, files, signature_valid=True|False)`);
+automation files (`doctor`, LER packages, manifests, the SMRL XML index,
+changes import, the workspace-manifest receipt and the GitHub Action) are
+CLI/Ruby orchestration over these primitives — see
+[docs/bindings-parity.md](docs/bindings-parity.md).
 Input-shape notes: `xsd_xml`, `json_schema`, `owl` and `uos_parse` take
 a single schema wire (`parse_schema(...)["schemas"][0]`); `shacl`,
 `jsonld` and the three EXPRESS-G document emitters take a single schema

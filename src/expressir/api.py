@@ -68,6 +68,149 @@ def resolve(wire: dict | str) -> dict:
     return json.loads(engine.resolve(_wire(wire)))
 
 
+def check_sarif(
+    wire: dict | str,
+    findings: list | str | None = None,
+    dialect: str | None = None,
+    *,
+    tool_version: str | None = None,
+    cwd: str | None = None,
+    sources: dict | str | None = None,
+    pretty: bool = True,
+    node_regions: bool = False,
+) -> str:
+    """Renders the checker findings over a wire as a SARIF 2.1.0 document
+    (the Ruby ``Express::CheckSarif`` / ``validate check --format sarif``).
+    ``findings`` None runs the core checker over the wire (``dialect``
+    ``"1994"`` or ``"2004"``, like ``check``); otherwise it is the
+    ``check(...)`` finding array. ``sources`` maps each schema ``file``
+    path to its source text (supplies the regions; the C ABI's
+    ``parse_schema`` stamps ``source.exp``, so either pass a wire whose
+    schema ``file`` matches the key or use a wire from a path-aware
+    caller). ``tool_version`` overrides the driver version; ``cwd`` is
+    the artifact-URI base (the Ruby ``Dir.pwd``); ``pretty`` selects
+    pretty-printed JSON (the Ruby default); ``node_regions=True`` marks
+    the core checker's offending nodes instead of the schema
+    declaration. Returns the SARIF JSON text."""
+    options: dict = {"pretty": pretty}
+    if tool_version is not None:
+        options["tool_version"] = tool_version
+    if cwd is not None:
+        options["cwd"] = cwd
+    if sources is not None:
+        options["sources"] = json.loads(sources) if isinstance(sources, str) else sources
+    if node_regions:
+        options["node_regions"] = True
+    findings_json = None
+    if findings is not None:
+        findings_json = findings if isinstance(findings, str) else json.dumps(findings)
+    return engine.check_sarif(
+        _wire(wire), findings_json, json.dumps(options), dialect
+    )
+
+
+def receipt_canonical(value: dict | list | str) -> str:
+    """Canonical JSON of any JSON value (the Ruby
+    ``Receipt.generate`` / ``ValidationReceipt.canonical_json``):
+    recursively sorted object keys, UTF-8, compact separators. Receipt
+    ``receipt_digest`` values and Ed25519 signatures are computed over
+    these bytes."""
+    return engine.receipt_canonical(_wire(value))
+
+
+def receipt_digest(value: dict | list | str) -> str:
+    """SHA-256 hex of the canonical JSON of ``value`` (the Ruby
+    ``ValidationReceipt.digest_for``)."""
+    return engine.receipt_digest(_wire(value))
+
+
+def receipt_build(
+    files: list | dict | str,
+    *,
+    dialect: str | None = None,
+    tool_version: str | None = None,
+    grammar_digest: str | None = None,
+    generated_at: str | None = None,
+) -> dict:
+    """Builds a clause-cited validation receipt (the Ruby
+    ``ValidationReceipt.generate``). ``files`` is a list of
+    ``{"path", "source"}`` entries (``path`` is the recorded display
+    path) or a ``{path: source}`` mapping. The receipt records the
+    clause-cited findings with 1-based line and byte column, the file
+    digests, the summary and ``receipt_digest``; the returned dict is
+    the parsed canonical receipt (``receipt_canonical(receipt)`` gives
+    the exact bytes). ``dialect`` accepts ``"1994"`` / ``"2004"`` or
+    the normalized ``"10303-11:1994"`` / ``"10303-11:2004"``.
+    ``generated_at`` omitted leaves the receipt deterministic (the
+    Ruby ``--no-timestamp`` form). Ed25519 signing is the host's step
+    over ``receipt_signature_bytes`` — the engine adds no crypto
+    dependency."""
+    entries = json.loads(files) if isinstance(files, str) else files
+    payload: dict = {"files": entries}
+    if dialect is not None:
+        payload["dialect"] = dialect
+    if tool_version is not None:
+        payload["tool_version"] = tool_version
+    if grammar_digest is not None:
+        payload["grammar_digest"] = grammar_digest
+    if generated_at is not None:
+        payload["generated_at"] = generated_at
+    return json.loads(engine.receipt_build(json.dumps(payload)))
+
+
+def receipt_signature_bytes(receipt: dict | str) -> str:
+    """The exact canonical UTF-8 bytes an Ed25519 signature covers: the
+    canonical receipt without ``signature`` (including
+    ``receipt_digest``). Sign or verify these bytes with the host's
+    crypto library (Python ``cryptography``, etc.)."""
+    return engine.receipt_signature_bytes(_wire(receipt))
+
+
+def receipt_attach_signature(
+    receipt: dict | str,
+    signature: str,
+    alg: str = "ed25519",
+) -> dict:
+    """Attaches ``{"alg", "value"}`` (``signature`` is the base64
+    signature computed over ``receipt_signature_bytes``) and returns
+    the signed receipt as a dict (``receipt_canonical(...)`` gives the
+    canonical bytes)."""
+    return json.loads(
+        engine.receipt_attach_signature(_wire(receipt), alg, signature)
+    )
+
+
+def receipt_verify(
+    receipt: dict | str,
+    files: list | dict | str | None = None,
+    *,
+    verify_signature: bool = False,
+    signature_valid: bool | None = None,
+    cwd: str | None = None,
+) -> dict:
+    """Verifies a receipt (the Ruby ``ValidationReceipt.verify_json``):
+    digest, file digests, re-run findings and summary equality, and the
+    signature structure. ``files`` supplies the current sources
+    (``[{"path", "source"}]`` or ``{path: source}``) matched to the
+    recorded paths by basename/order. Ed25519 verification is the
+    host's step over ``receipt_signature_bytes``: pass
+    ``signature_valid=True/False`` with that verdict; absent leaves a
+    signed receipt at the Ruby no-key ``missing_key`` status.
+    ``verify_signature=True`` requires a signature to be present.
+    Returns ``{"verified", "checks", "errors"}``."""
+    options: dict = {}
+    if files is not None:
+        options["files"] = json.loads(files) if isinstance(files, str) else files
+    if verify_signature:
+        options["verify_signature"] = True
+    if signature_valid is not None:
+        options["signature_valid"] = signature_valid
+    if cwd is not None:
+        options["cwd"] = cwd
+    options_json = json.dumps(options) if options else None
+    return json.loads(engine.receipt_verify(_wire(receipt), options_json))
+
+
 def parse_population(source: str) -> dict:
     """Parses an ISO-10303-21 population into its structural inventory."""
     return json.loads(engine.parse_population(source))
@@ -568,6 +711,7 @@ __all__ = [
     "Set",
     "attach_remarks",
     "check",
+    "check_sarif",
     "concat_schema",
     "coverage",
     "diff_population",
@@ -595,6 +739,12 @@ __all__ = [
     "parse_population_recovering",
     "parse_schema",
     "population_wire_json",
+    "receipt_attach_signature",
+    "receipt_build",
+    "receipt_canonical",
+    "receipt_digest",
+    "receipt_signature_bytes",
+    "receipt_verify",
     "resolve",
     "round_trip_population",
     "scan_ascii",
