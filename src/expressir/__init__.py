@@ -13,7 +13,15 @@ the same engine the ruby, rust, wasm, and TypeScript runtimes use.
 """
 
 from ._engine import BACKEND, engine_version
-from ._ffi import ExpressirError, ParseFailed, load
+from ._ffi import (
+    ExpressirError,
+    ExpressgInvalidDocumentError,
+    ExpressgRenderError,
+    ExpressgUnavailableError,
+    ExpressgUnsupportedError,
+    ParseFailed,
+    load,
+)
 from .api import (
     BatchStream,
     Session,
@@ -29,6 +37,10 @@ from .api import (
     eval_expression,
     eval_population_check,
     eval_rules_check,
+    expressg_entity,
+    expressg_pages,
+    expressg_render,
+    expressg_schema,
     flatten_schema,
     format,
     format_options,
@@ -72,6 +84,10 @@ __all__ = [
     "BACKEND",
     "BatchStream",
     "ExpressirError",
+    "ExpressgInvalidDocumentError",
+    "ExpressgRenderError",
+    "ExpressgUnavailableError",
+    "ExpressgUnsupportedError",
     "ParseFailed",
     "Session",
     "Set",
@@ -87,6 +103,10 @@ __all__ = [
     "eval_expression",
     "eval_population_check",
     "eval_rules_check",
+    "expressg_entity",
+    "expressg_pages",
+    "expressg_render",
+    "expressg_schema",
     "flatten_schema",
     "format",
     "format_options",

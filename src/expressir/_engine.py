@@ -24,8 +24,10 @@ from ._ffi import (
     ExpressirError,
     ParseFailed,
     call,
+    call_render,
     engine_version as _ctypes_version,
     load,
+    render_error,
 )
 
 try:
@@ -161,6 +163,24 @@ class _Abi:
 
     def jsonld(self, schema_json: str, base_iri: str | None, pretty: bool) -> str:
         return call(load().expr_jsonld, schema_json, base_iri, int(pretty))
+
+    def expressg_entity(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return call(load().expr_expressg_entity, wire_json, schema, options_json)
+
+    def expressg_schema(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return call(load().expr_expressg_schema, wire_json, schema, options_json)
+
+    def expressg_pages(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return call(load().expr_expressg_pages, wire_json, schema, options_json)
+
+    def expressg_render(self, document_json: str, options_json: str | None) -> str:
+        return call_render(load().expr_expressg_render, document_json, options_json)
 
     def interface_dot(self, repository_json: str, root_schema: int, options_json: str | None) -> str:
         return call(load().expr_interface_dot, repository_json, int(root_schema), options_json)
@@ -424,6 +444,29 @@ class _NativeEngine:
 
     def jsonld(self, schema_json: str, base_iri: str | None, pretty: bool) -> str:
         return self._call("jsonld", schema_json, base_iri, pretty)
+
+    def expressg_entity(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return self._call("expressg_entity", wire_json, schema, options_json)
+
+    def expressg_schema(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return self._call("expressg_schema", wire_json, schema, options_json)
+
+    def expressg_pages(
+        self, wire_json: str, schema: str | None, options_json: str | None
+    ) -> str:
+        return self._call("expressg_pages", wire_json, schema, options_json)
+
+    def expressg_render(self, document_json: str, options_json: str | None) -> str:
+        fn = self._get("expressg_render")
+        try:
+            return fn(document_json, options_json)
+        except RuntimeError as error:
+            kind = self._get("expressg_render_error_kind")()
+            raise render_error(kind, str(error)) from error
 
     def interface_dot(self, repository_json: str, root_schema: int, options_json: str | None) -> str:
         return self._call("interface_dot", repository_json, root_schema, options_json)

@@ -9,7 +9,9 @@ exercised on both.
 
 import hashlib
 import json
+import os
 import pathlib
+import tempfile
 
 import pytest
 
@@ -1070,3 +1072,273 @@ def test_shacl_options_and_errors():
         expressir.shacl("{not json")
     with pytest.raises(ExpressirError):
         expressir.jsonld("{not json")
+
+
+EXPRESSG_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "expressg"
+
+
+def _expressg_source(stem: str) -> str:
+    return (EXPRESSG_FIXTURES / f"{stem}.exp").read_text()
+
+
+def _assert_expressg_golden(actual: str, name: str) -> None:
+    assert actual + "\n" == (EXPRESSG_FIXTURES / name).read_text(), name
+
+
+def _expressg_wire(stem: str, attach: bool = True) -> dict:
+    source = _expressg_source(stem)
+    wire = expressir.parse_schema(source)
+    if attach:
+        wire = expressir.attach_remarks(wire, source)
+    return wire
+
+
+def test_expressg_entity_matches_the_ruby_goldens():
+    for stem in ("annex_j1", "annex_j2", "annex_j3", "annex_j4"):
+        _assert_expressg_golden(
+            expressir.expressg_entity(_expressg_wire(stem)), f"{stem}.entity.json"
+        )
+    for stem in (
+        "features",
+        "decl",
+        "simples",
+        "annex_d_branches",
+        "annex_d_constraints",
+    ):
+        _assert_expressg_golden(
+            expressir.expressg_entity(_expressg_wire(stem)), f"{stem}.entity.json"
+        )
+
+    example = _expressg_wire("j_example1")
+    _assert_expressg_golden(
+        expressir.expressg_entity(example, "top"), "j_example1.entity.json"
+    )
+    # A lone schema node wire has no repository scope (the Ruby
+    # Schema.from_hash hydration).
+    top = next(schema for schema in example["schemas"] if schema["id"] == "top")
+    _assert_expressg_golden(
+        expressir.expressg_entity(top), "lone_example1_top.entity.json"
+    )
+    annex = _expressg_wire("annex_j1")
+    _assert_expressg_golden(
+        expressir.expressg_entity(annex["schemas"][0]), "lone_j1.entity.json"
+    )
+
+    simples = _expressg_wire("simples")
+    _assert_expressg_golden(
+        expressir.expressg_entity(
+            simples, options={"title": False, "description": False}
+        ),
+        "simples.no_title.json",
+    )
+    _assert_expressg_golden(
+        expressir.expressg_entity(
+            simples,
+            options={"title": "Custom title", "description": "Custom desc"},
+        ),
+        "simples.custom_title.json",
+    )
+    # A JSON string wire and a dict wire are equivalent.
+    custom = expressir.expressg_entity(
+        simples, options='{"title": "Custom title", "description": "Custom desc"}'
+    )
+    assert custom == expressir.expressg_entity(
+        json.dumps(simples),
+        options={"title": "Custom title", "description": "Custom desc"},
+    )
+    document = json.loads(custom)
+    assert document["title"] == "Custom title"
+    assert "title" not in json.loads(
+        expressir.expressg_entity(simples, options={"title": False})
+    )
+
+
+def test_expressg_schema_matches_the_ruby_goldens():
+    example = _expressg_wire("j_example1")
+    _assert_expressg_golden(
+        expressir.expressg_schema(example), "j_example1.schema.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_schema(example, "geom"), "j_example1.schema_geom.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_schema(
+            example, options={"title": False, "description": False}
+        ),
+        "j_example1.schema_no_text.json",
+    )
+    top = next(schema for schema in example["schemas"] if schema["id"] == "top")
+    _assert_expressg_golden(
+        expressir.expressg_schema(top), "lone_example1_top.schema.json"
+    )
+
+    _assert_expressg_golden(
+        expressir.expressg_schema(_expressg_wire("j_example2")),
+        "j_example2.schema.json",
+    )
+    unloaded = _expressg_wire("schema_unloaded")
+    _assert_expressg_golden(
+        expressir.expressg_schema(unloaded), "schema_unloaded.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_schema(unloaded, options={"graph_id": "custom-graph"}),
+        "schema_unloaded.custom_graph.json",
+    )
+
+
+def test_expressg_pages_match_the_ruby_goldens():
+    annex = _expressg_wire("annex_j1")
+    _assert_expressg_golden(
+        expressir.expressg_pages(annex), "annex_j1.pages_default.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_pages(annex, options={"max_nodes": 2}),
+        "annex_j1.pages_max2.json",
+    )
+    _assert_expressg_golden(
+        expressir.expressg_pages(
+            annex, options={"max_nodes": 2, "include_schema_level": True}
+        ),
+        "annex_j1.pages_max2_schema.json",
+    )
+
+    set_theory = _expressg_wire("set_theory_schema")
+    _assert_expressg_golden(
+        expressir.expressg_pages(set_theory), "set_theory.pages.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_pages(_expressg_wire("remark_app"), "app"),
+        "pages_schema_remarks.json",
+    )
+    _assert_expressg_golden(
+        expressir.expressg_pages(_expressg_wire("anchors")), "pages_anchors.json"
+    )
+    _assert_expressg_golden(
+        expressir.expressg_pages(_expressg_wire("duplicate")),
+        "pages_duplicate_local.json",
+    )
+
+    # Plan overrides: "auto" ignores the remarks, "remarks" on a schema
+    # with none yields an empty array.
+    auto = json.loads(expressir.expressg_pages(set_theory, options={"plan": "auto"}))
+    assert len(auto) == 1
+    assert auto[0]["graph"]["id"] == "schema-set_theory_schema-page-1"
+    assert (
+        json.loads(expressir.expressg_pages(annex, options={"plan": "remarks"}))
+        == []
+    )
+    # Without attached remarks the same wire takes the automatic plan.
+    unattached = _expressg_wire("set_theory_schema", attach=False)
+    auto_docs = json.loads(expressir.expressg_pages(unattached))
+    assert len(auto_docs) == 1
+    assert auto_docs[0]["graph"]["id"] == "schema-set_theory_schema-page-1"
+
+
+def test_expressg_options_and_errors():
+    for name in (
+        "expressg_entity",
+        "expressg_schema",
+        "expressg_pages",
+        "expressg_render",
+        "ExpressgRenderError",
+        "ExpressgInvalidDocumentError",
+        "ExpressgUnavailableError",
+        "ExpressgUnsupportedError",
+    ):
+        assert name in expressir.__all__, name
+
+    wire = _expressg_wire("annex_j1")
+    for func in (
+        expressir.expressg_entity,
+        expressir.expressg_schema,
+        expressir.expressg_pages,
+    ):
+        with pytest.raises(ExpressirError):
+            func(wire, "nope")
+        with pytest.raises(ExpressirError):
+            func("{not json")
+        with pytest.raises(ExpressirError):
+            func(wire, options="{not json")
+    for func in (expressir.expressg_entity, expressir.expressg_schema):
+        with pytest.raises(ExpressirError):
+            func(wire, options={"title": 5})
+    with pytest.raises(ExpressirError):
+        expressir.expressg_entity({"schemas": []})
+    with pytest.raises(ExpressirError):
+        expressir.expressg_pages(wire, options={"max_nodes": -1})
+    with pytest.raises(ExpressirError):
+        expressir.expressg_pages(wire, options={"include_schema_level": "yes"})
+    with pytest.raises(ExpressirError):
+        expressir.expressg_pages(wire, options={"plan": "magic"})
+    with pytest.raises(ExpressirError):
+        expressir.expressg_schema(wire, options={"graph_id": 5})
+
+
+def test_expressg_render_typed_errors():
+    assert issubclass(expressir.ExpressgInvalidDocumentError, expressir.ExpressgRenderError)
+    assert issubclass(expressir.ExpressgUnavailableError, expressir.ExpressgRenderError)
+    assert issubclass(expressir.ExpressgUnsupportedError, expressir.ExpressgRenderError)
+    assert issubclass(expressir.ExpressgRenderError, ExpressirError)
+
+    document = json.loads(expressir.expressg_entity(_expressg_wire("annex_j1")))
+    with pytest.raises(expressir.ExpressgInvalidDocumentError, match="not valid JSON"):
+        expressir.expressg_render("{")
+    with pytest.raises(
+        expressir.ExpressgInvalidDocumentError, match="must be a JSON object"
+    ):
+        expressir.expressg_render("[]")
+    with pytest.raises(
+        expressir.ExpressgInvalidDocumentError,
+        match="renders DIM 0.2 documents only",
+    ):
+        expressir.expressg_render(
+            {
+                "dim": "0.1",
+                "notation": "express-g",
+                "graph": {"id": "g", "children": [], "edges": []},
+            }
+        )
+    with pytest.raises(
+        expressir.ExpressgUnavailableError, match="/nonexistent/etassia"
+    ):
+        expressir.expressg_render(
+            document,
+            options={"env": {"EXPRESSIR_ETASSIA_BIN": "/nonexistent/etassia"}},
+        )
+    with tempfile.TemporaryDirectory() as empty:
+        with pytest.raises(
+            expressir.ExpressgUnavailableError, match="etassia is not available"
+        ):
+            expressir.expressg_render(
+                document, options={"env": {"PATH": empty}}
+            )
+    with pytest.raises(expressir.ExpressgRenderError, match="options json"):
+        expressir.expressg_render(document, options={"env": 5})
+
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        script = pathlib.Path(directory) / "etassia"
+        script.write_text("#!/bin/sh\nprintf '%s' '<svg>ok</svg>' > \"$4\"\n")
+        script.chmod(0o755)
+        env = {"env": {"EXPRESSIR_ETASSIA_BIN": str(script)}}
+        assert expressir.expressg_render(document, options=env) == "<svg>ok</svg>"
+        assert (
+            expressir.expressg_render(json.dumps(document), options=env)
+            == "<svg>ok</svg>"
+        )
+
+        script.write_text(
+            "#!/bin/sh\nprintf '%s\\n' 'unknown field `title`' >&2\nexit 1\n"
+        )
+        with pytest.raises(
+            expressir.ExpressgUnsupportedError,
+            match="etassia cannot render DIM 0.2",
+        ):
+            expressir.expressg_render(document, options=env)
+
+        script.write_text("#!/bin/sh\necho boom >&2\nexit 2\n")
+        with pytest.raises(
+            expressir.ExpressgRenderError, match="etassia render failed \\(exit 2\\)"
+        ):
+            expressir.expressg_render(document, options=env)

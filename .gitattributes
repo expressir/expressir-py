@@ -1,2 +1,5 @@
 # SHACL / JSON-LD golden outputs: byte-exact Ruby-generated text (LF).
 tests/fixtures/shacl/* -text
+
+# EXPRESS-G golden outputs: byte-exact Ruby-generated text (LF).
+tests/fixtures/expressg/* -text
