@@ -73,6 +73,41 @@ class _Abi:
     def check(self, wire_json: str, dialect: str | None) -> str:
         return call(load().expr_check, wire_json, dialect)
 
+    def check_sarif(
+        self,
+        wire_json: str,
+        findings_json: str | None,
+        options_json: str | None,
+        dialect: str | None,
+    ) -> str:
+        return call(
+            load().expr_check_sarif,
+            wire_json,
+            findings_json,
+            options_json,
+            dialect,
+        )
+
+    def receipt_canonical(self, value_json: str) -> str:
+        return call(load().expr_receipt_canonical, value_json)
+
+    def receipt_digest(self, value_json: str) -> str:
+        return call(load().expr_receipt_digest, value_json)
+
+    def receipt_build(self, input_json: str) -> str:
+        return call(load().expr_receipt_build, input_json)
+
+    def receipt_signature_bytes(self, receipt_json: str) -> str:
+        return call(load().expr_receipt_signature_bytes, receipt_json)
+
+    def receipt_attach_signature(
+        self, receipt_json: str, alg: str, value: str
+    ) -> str:
+        return call(load().expr_receipt_attach_signature, receipt_json, alg, value)
+
+    def receipt_verify(self, receipt_json: str, options_json: str | None) -> str:
+        return call(load().expr_receipt_verify, receipt_json, options_json)
+
     def resolve(self, wire_json: str) -> str:
         return call(load().expr_resolve, wire_json)
 
@@ -360,6 +395,37 @@ class _NativeEngine:
 
     def check(self, wire_json: str, dialect: str | None) -> str:
         return self._call("check", wire_json, dialect)
+
+    def check_sarif(
+        self,
+        wire_json: str,
+        findings_json: str | None,
+        options_json: str | None,
+        dialect: str | None,
+    ) -> str:
+        return self._call(
+            "check_sarif", wire_json, findings_json, options_json, dialect
+        )
+
+    def receipt_canonical(self, value_json: str) -> str:
+        return self._call("receipt_canonical", value_json)
+
+    def receipt_digest(self, value_json: str) -> str:
+        return self._call("receipt_digest", value_json)
+
+    def receipt_build(self, input_json: str) -> str:
+        return self._call("receipt_build", input_json)
+
+    def receipt_signature_bytes(self, receipt_json: str) -> str:
+        return self._call("receipt_signature_bytes", receipt_json)
+
+    def receipt_attach_signature(
+        self, receipt_json: str, alg: str, value: str
+    ) -> str:
+        return self._call("receipt_attach_signature", receipt_json, alg, value)
+
+    def receipt_verify(self, receipt_json: str, options_json: str | None) -> str:
+        return self._call("receipt_verify", receipt_json, options_json)
 
     def resolve(self, wire_json: str) -> str:
         return self._call("resolve", wire_json)
