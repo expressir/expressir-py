@@ -204,8 +204,8 @@ EXPRESSIR_CDYLIB=$PWD/expressir-rs/target/debug/libexpressir.dylib \
   PYTHONPATH=src python -m pytest tests -q       # ctypes
 ```
 
-The `expressir-rs` submodule pin rides the merged expressir-rs `main`
-commit of PR #1102 once it lands (re-pointed from the PR branch head).
+The `expressir-rs` submodule pin is the merged expressir-rs `main`
+commit of PR #1102 (`830a13c`).
 
 ## What the expressir#1010 PR exposes (Python)
 
