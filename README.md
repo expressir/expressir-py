@@ -6,8 +6,9 @@ inventory), remark attach and scan, format (with options), check and
 resolve; the ISO 10303-21 population (parse, validate, recovery, round
 trip, diff, tagged-value wire, typing, clause 12 semantic validation);
 SHTOLO flatten and concat; coverage; the XSD, ISO 10303-28 uos and JSON
-Schema writers plus OWL Turtle, SHACL 1.0 / JSON-LD and interface
-GraphViz DOT; the ISO
+Schema writers plus OWL Turtle, SHACL 1.0 / JSON-LD, EXPRESS-G DIM 0.2
+documents (entity, schema and page levels) with the etassia SVG renderer
+bridge and interface GraphViz DOT; the ISO
 10303-28 uos and document readers; the evaluator (expressions, schema
 function calls, WHERE rules, population check, builtins); schema
 compare/patch; the incremental parse session; compiled sets and batch
@@ -51,6 +52,11 @@ turtle = expressir.owl(wire["schemas"][0])
 shacl = expressir.shacl(wire["schemas"][0])
 shapes_jsonld = expressir.shacl(wire["schemas"][0], format="jsonld")
 context = expressir.jsonld(wire["schemas"][0])
+entity_dim = expressir.expressg_entity(wire)
+schema_dim = expressir.expressg_schema(wire)
+page_dims = expressir.expressg_pages(
+    expressir.attach_remarks(wire, source), options={"max_nodes": 20}
+)
 dot = expressir.interface_dot(expressir.resolve(wire), 0)
 value = expressir.eval_builtin("ABS", [-5])
 deltas = expressir.schema_compare(base_schema, revised_schema)
@@ -78,28 +84,38 @@ with expressir.BatchStream([["demo.exp", "demo.exp"]], workers=4) as stream:
 
 | Area | Functions |
 |---|---|
-| Schema | `parse_schema`, `schema_inventory`, `attach_remarks`, `format`, `format_options`, `check`, `resolve`, `flatten_schema`, `concat_schema`, `coverage`, `scan_ascii`, `scan_remarks`, `xsd_xml`, `json_schema`, `owl`, `shacl`, `jsonld`, `interface_dot` |
+| Schema | `parse_schema`, `schema_inventory`, `attach_remarks`, `format`, `format_options`, `check`, `resolve`, `flatten_schema`, `concat_schema`, `coverage`, `scan_ascii`, `scan_remarks`, `xsd_xml`, `json_schema`, `owl`, `shacl`, `jsonld`, `expressg_entity`, `expressg_schema`, `expressg_pages`, `expressg_render`, `interface_dot` |
 | Population | `parse_population`, `validate_population`, `parse_population_recovering`, `round_trip_population`, `population_wire_json`, `diff_population`, `type_population`, `validate_population_semantic`, `uos_xml`, `uos_parse`, `document_parse`, `xref` |
 | Evaluator | `eval_expression`, `eval_call`, `eval_rules_check`, `eval_population_check`, `eval_builtin` |
 | Schema diff | `schema_compare`, `schema_patch` |
 | LSP | `lsp_inventory`, `lsp_symbols`, `lsp_rename_edits` |
 | Session | `Session` (`wire`, `apply_edit`, `close`; context manager) |
 | Compiled sets | `set_write`, `Set` (`header`, `digest`, `count`, `wire_paths`, `next`, `hydrate_one`, `matches_sources`, `close`; context manager), `BatchStream` (`next`, `write_set`, `close`; context manager) |
-| Engine | `engine_version`, `BACKEND`, `load`, `ExpressirError`, `ParseFailed` |
+| Engine | `engine_version`, `BACKEND`, `load`, `ExpressirError`, `ParseFailed`, `ExpressgRenderError`, `ExpressgInvalidDocumentError`, `ExpressgUnavailableError`, `ExpressgUnsupportedError` |
 
-All 58 engine `expr_*` entry points of the expressir-rs C ABI (v2.5.37 +
+All 62 engine `expr_*` entry points of the expressir-rs C ABI (v2.5.37 +
 the expressir#1093 SHACL/JSON-LD exports merged in expressir-rs PR #321,
-`b3a63c4`) are projected: the
-41 string-in/string-out functions (including `set_write` and the new
-`expr_shacl`/`expr_jsonld`) plus the incremental session (`Session`,
+`b3a63c4`, and the expressir#1092 EXPRESS-G exports in expressir-rs PR
+#324) are projected: the
+45 string-in/string-out functions (including `set_write`,
+`expr_shacl`/`expr_jsonld` and the four EXPRESS-G entries
+`expr_expressg_entity` / `expr_expressg_schema` / `expr_expressg_pages`
+/ `expr_expressg_render`) plus the incremental session (`Session`,
 over the 4 `expr_session_*` functions), the compiled-set reader (`Set`,
 over the 9 `expr_set_*` functions) and batch compile (`BatchStream`,
 over the 4 `expr_batch_*` functions).
 Input-shape notes: `xsd_xml`, `json_schema`, `owl` and `uos_parse` take
-a single schema wire (`parse_schema(...)["schemas"][0]`); `shacl` and
-`jsonld` take a single schema wire or an ExpFile wire (the first schema
-is rendered and its siblings resolve `USE`/`REFERENCE FROM` interface
-items); `coverage`
+a single schema wire (`parse_schema(...)["schemas"][0]`); `shacl`,
+`jsonld` and the three EXPRESS-G document emitters take a single schema
+wire or an ExpFile wire (the first schema is rendered and its siblings
+resolve `USE`/`REFERENCE FROM` interface items; `expressg_entity` /
+`expressg_schema` / `expressg_pages` also accept a `schema` name to
+select among the siblings); `expressg_pages` reads the `__expressg`
+remark blocks from an attached wire (`attach_remarks` first);
+`expressg_render` takes a DIM 0.2 document (dict or JSON text) and
+renders it through an external etassia executable (`EXPRESSIR_ETASSIA_BIN`
+then `PATH`; the Ruby-tier in-process gem discovery does not apply) with
+typed exceptions; `coverage`
 takes an attached wire (`attach_remarks` first); `uos_xml` takes the
 wire from `population_wire_json`; `interface_dot` takes a resolved
 repository wire (`resolve(parse_schema(...))`); `set_write` takes

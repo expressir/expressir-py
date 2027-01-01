@@ -63,6 +63,10 @@ _ABI_FUNCTIONS = (
     ("expr_owl", (_C_STRING, _C_STRING)),
     ("expr_shacl", (_C_STRING, _C_STRING, _C_STRING, _C_INT)),
     ("expr_jsonld", (_C_STRING, _C_STRING, _C_INT)),
+    ("expr_expressg_entity", (_C_STRING, _C_STRING, _C_STRING)),
+    ("expr_expressg_schema", (_C_STRING, _C_STRING, _C_STRING)),
+    ("expr_expressg_pages", (_C_STRING, _C_STRING, _C_STRING)),
+    ("expr_expressg_render", (_C_STRING, _C_STRING)),
     ("expr_interface_dot", (_C_STRING, _C_INT, _C_STRING)),
     ("expr_eval_expression", (_C_STRING, _C_STRING)),
     ("expr_eval_call", (_C_STRING, _C_STRING, _C_STRING)),
@@ -81,6 +85,35 @@ class ExpressirError(RuntimeError):
 
 class ParseFailed(ExpressirError):
     """The engine refused the input; `str()` carries the last error."""
+
+
+class ExpressgRenderError(ExpressirError):
+    """The EXPRESS-G renderer failed (the ruby `Expressg::Renderer::Error`)."""
+
+
+class ExpressgInvalidDocumentError(ExpressgRenderError):
+    """The document is not a DIM 0.2 document (a DIM 0.2 JSON object)."""
+
+
+class ExpressgUnavailableError(ExpressgRenderError):
+    """No etassia executable was found to render the document."""
+
+
+class ExpressgUnsupportedError(ExpressgRenderError):
+    """The etassia engine cannot render DIM 0.2 (it predates DIM 0.2)."""
+
+
+_RENDER_ERROR_CLASSES = {
+    "invalid_document": ExpressgInvalidDocumentError,
+    "unavailable": ExpressgUnavailableError,
+    "unsupported": ExpressgUnsupportedError,
+    "render": ExpressgRenderError,
+}
+
+
+def render_error(kind: str, message: str) -> ExpressgRenderError:
+    """Build the typed renderer exception for a C ABI/PyO3 error kind."""
+    return _RENDER_ERROR_CLASSES.get(kind, ExpressgRenderError)(message)
 
 
 def _candidate_paths() -> list[str]:
@@ -143,6 +176,8 @@ def load() -> ctypes.CDLL:
     lib.expr_version.restype = c_char_p
     lib.expr_last_error.argtypes = []
     lib.expr_last_error.restype = c_char_p
+    lib.expr_expressg_render_error_kind.argtypes = []
+    lib.expr_expressg_render_error_kind.restype = c_char_p
     lib.expr_string_free.argtypes = [c_void_p]
     lib.expr_string_free.restype = None
 
@@ -234,6 +269,23 @@ def call(fn, *args: str | int | None) -> str:
     ptr = fn(*encoded)
     if not ptr:
         raise ParseFailed(_last_error() or f"{fn.__name__ if hasattr(fn, '__name__') else 'expr_*'} returned NULL")
+    return _take(ptr)
+
+
+def render_error_kind() -> str:
+    """The typed kind of the last `expr_expressg_render` failure."""
+    return _borrow(load().expr_expressg_render_error_kind())
+
+
+def call_render(fn, *args: str | int | None) -> str:
+    """Run `expr_expressg_render`; a NULL raises the typed render error."""
+    encoded = [a.encode("utf-8") if isinstance(a, str) else a for a in args]
+    ptr = fn(*encoded)
+    if not ptr:
+        raise render_error(
+            render_error_kind(),
+            _last_error() or "expr_expressg_render returned NULL",
+        )
     return _take(ptr)
 
 

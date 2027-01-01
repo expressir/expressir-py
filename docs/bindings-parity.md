@@ -9,7 +9,7 @@ Audited at the pins this package ships:
 | Tier | Version | Engine |
 |---|---|---|
 | Ruby (core) | expressir 2.5.39 | ext `expressir_core` over expressir-rs v2.5.24 (`ext/expressir_core/src/lib.rs`) |
-| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`b3a63c4`, PR #321 merged to `main`) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
+| Engine (Rust) | expressir-rs v2.5.37 + SHACL/JSON-LD (`b3a63c4`, PR #321 merged to `main`) + EXPRESS-G (`ff9c33e`, PR #324 pending merge) | `src/ffi/c_express.rs`, `src/ffi/py_express.rs`, `src/wasm.rs` |
 | Python (this package) | expressir 2.5.26 | `expressir._native` (full PyO3 surface + `Session`, `Set`, `BatchStream`) with `_ffi` ctypes over the same `expr_*` C ABI as the source-build fallback |
 | TypeScript (`expressir-ts`) | @expressir/expressir 2.5.7 | vendored wasm built from the same v2.5.29 commit |
 
@@ -20,18 +20,20 @@ Features implemented in pure Ruby (model layer, not `Expressir::Core`)
 are marked *pure Ruby*. `(new)` marks the functions added by the v2.5.24
 parity PR; `(v2.5.32)` marks the engine surface the previous PR exposed;
 `(v2.5.33)` marks the round-3 engine surface this PR exposes; `(v2.5.37+)`
-marks the SHACL/JSON-LD surface of expressir#1093 (expressir-rs PR #321).
+marks the SHACL/JSON-LD surface of expressir#1093 (expressir-rs PR #321)
+and the EXPRESS-G DIM 0.2 surface of expressir#1092 (expressir-rs PR
+#324).
 
 ## Surface at a glance
 
 | Tier | Exposed |
 |---|---|
 | Ruby `Expressir::Core` | 22 singleton methods + `Set`, `BatchStream`, `IncrementalSession`, `RemarkUnit`, `CheckNote` (plus the pure-Ruby model features) |
-| C ABI (`expr_*`) | 61 functions: 41 string-in/string-out functions (including `expr_shacl`/`expr_jsonld`) + 17 handle functions — 4 incremental-session (`expr_session_new`, `expr_session_apply_edit`, `expr_session_wire`, `expr_session_free`), 9 compiled-set reader (`expr_set_open`, `expr_set_header`, `expr_set_digest`, `expr_set_count`, `expr_set_wire_paths`, `expr_set_next`, `expr_set_hydrate_one`, `expr_set_matches_sources`, `expr_set_free`) and 4 batch compile (`expr_batch_start`, `expr_batch_next`, `expr_batch_write_set`, `expr_batch_free`) — plus the infrastructure symbols `expr_version`, `expr_last_error`, `expr_string_free`. 58 engine functions excluding the 3 infrastructure symbols |
-| wasm (`src/wasm.rs`) | 40 free exports (the 38 prior exports plus `shacl` and `jsonld`) and the `Session` class (`new`, `apply_edit`, `wire`). The compiled-set/batch handles and `set_write` are native-only |
-| PyO3 `_native` | 41 C ABI string functions (including `set_write`, `shacl` and `jsonld`) + `version` + the `Session`, `Set` and `BatchStream` classes (the 17 handle functions) — the complete C ABI |
+| C ABI (`expr_*`) | 66 functions: 45 string-in/string-out functions (including `expr_shacl`/`expr_jsonld` and the four EXPRESS-G entries `expr_expressg_entity`/`expr_expressg_schema`/`expr_expressg_pages`/`expr_expressg_render`) + 17 handle functions — 4 incremental-session (`expr_session_new`, `expr_session_apply_edit`, `expr_session_wire`, `expr_session_free`), 9 compiled-set reader (`expr_set_open`, `expr_set_header`, `expr_set_digest`, `expr_set_count`, `expr_set_wire_paths`, `expr_set_next`, `expr_set_hydrate_one`, `expr_set_matches_sources`, `expr_set_free`) and 4 batch compile (`expr_batch_start`, `expr_batch_next`, `expr_batch_write_set`, `expr_batch_free`) — plus the infrastructure symbols `expr_version`, `expr_last_error`, `expr_string_free`, `expr_expressg_render_error_kind`. 62 engine functions excluding the 4 infrastructure symbols |
+| wasm (`src/wasm.rs`) | 43 free exports (the 40 prior exports plus `expressg_entity`, `expressg_schema` and `expressg_pages`) and the `Session` class (`new`, `apply_edit`, `wire`). The compiled-set/batch handles, `set_write` and the EXPRESS-G renderer are native-only |
+| PyO3 `_native` | 45 C ABI string functions (including `set_write`, `shacl`, `jsonld` and the four EXPRESS-G entries) + `version` + `expressg_render_error_kind` + the `Session`, `Set` and `BatchStream` classes (the 17 handle functions) — the complete C ABI |
 | Python before the expressir#1010 PR | 40 of the 56 then-current C ABI functions: 36 string functions + `Session`, all through the PyO3 native module (the ctypes path bound the same 40) |
-| **Python at this pin (expressir#1010 + #1093)** | **58 of 58 engine C ABI functions**: 41 string functions (including `shacl` and `jsonld`) + `Session` (incremental session), `Set` (compiled-set reader) and `BatchStream` (batch compile), all through the PyO3 native module (the ctypes path binds the same 58 for the source build / pure wheel), plus the `expr_version`/`expr_last_error`/`expr_string_free` infrastructure |
+| **Python at this pin (expressir#1010 + #1093 + #1092)** | **62 of 62 engine C ABI functions**: 45 string functions (including `shacl`, `jsonld`, `expressg_entity`, `expressg_schema`, `expressg_pages` and `expressg_render`) + `Session` (incremental session), `Set` (compiled-set reader) and `BatchStream` (batch compile), all through the PyO3 native module (the ctypes path binds the same 62 for the source build / pure wheel), plus the `expr_version`/`expr_last_error`/`expr_string_free`/`expr_expressg_render_error_kind` infrastructure |
 
 ## Audit table
 
@@ -78,7 +80,8 @@ marks the SHACL/JSON-LD surface of expressir#1093 (expressir-rs PR #321).
 | Evaluator — population check | Ruby `Eval::Population.check` (pure Ruby) · C `expr_eval_population_check` · wasm `eval_population_check` | `eval_population_check` (v2.5.32) | — | None (Python/engine) |
 | Evaluator — builtin table | Ruby builtin table (pure Ruby) · C `expr_eval_builtin` · wasm `eval_builtin` | `eval_builtin` (v2.5.32) | — | None (Python/engine) |
 | Schema compare / patch | Ruby `Express::SchemaCompare` (pure Ruby) · C `expr_schema_compare`, `expr_schema_patch` · wasm `schema_compare`, `schema_patch` | `schema_compare`, `schema_patch` (v2.5.32) | — | None (Python/engine) |
-| EXPRESS-G / DIM export | Ruby `Express::ExpressgExporter` (pure Ruby) | — | — | Ruby-only: no Rust implementation exists → needs a Rust port + exports |
+| EXPRESS-G DIM 0.2 (entity, schema, pages) | Ruby `Interop::Expressg` (pure Ruby) · C `expr_expressg_entity`, `expr_expressg_schema`, `expr_expressg_pages` · wasm `expressg_entity`, `expressg_schema`, `expressg_pages` | `expressg_entity`, `expressg_schema`, `expressg_pages` (v2.5.37+, expressir#1092) | — | None (Python/engine). Byte-identical to the Ruby canonical fixtures (`tests/fixtures/expressg/`). Entity/schema/pages options match the Ruby keywords (`title`/`description`/`graph_id`; `max_nodes`, `include_schema_level`, `plan`); explicit page plans read the schema's attached `__expressg` remarks; an ExpFile wire or a lone schema node is accepted |
+| EXPRESS-G SVG rendering (etassia bridge) | Ruby `Interop::Expressg::Renderer` (external etassia executable) · C `expr_expressg_render` + `expr_expressg_render_error_kind` | `expressg_render` (v2.5.37+, expressir#1092) with `ExpressgRenderError` / `ExpressgInvalidDocumentError` / `ExpressgUnavailableError` / `ExpressgUnsupportedError` | — | Native only; the wasm surface exposes DIM emission only. Discovers an etassia executable from `EXPRESSIR_ETASSIA_BIN` then `PATH` and runs `etassia render FILE --output OUT`; the Ruby tier's in-process gem/`EXPRESSIR_ETASSIA_LIB` discovery does not apply |
 | Compiled sets + batch compile | Ruby `Core.write_set`, `Core::Set` (`open`, `digest`, `count`, `next`, `wire_paths`, `hydrate_one`, `matches_sources`), `Core::BatchStream` (`start`, `next`, `write_set`) · C `expr_set_write` / `expr_set_*` / `expr_batch_*` · PyO3 `set_write`, `Set`, `BatchStream` | `set_write`, `Set`, `BatchStream` (v2.5.33) | — | None for Python/engine; filesystem-backed, so native-only (not wasm/TS) |
 | SMRL XML index / listing | Ruby `Express::SmrlXml`, `Express::Listing` (pure Ruby) | — | — | Ruby-only: no Rust implementation exists |
 
@@ -92,6 +95,47 @@ through both engine paths, with `base_iri`, `format` (`turtle`,
 `jsonld`, `context`) and `pretty` options, the `ExpressirError`/
 `ParseFailed` error contract, and byte parity against the Ruby canonical
 fixtures committed under `tests/fixtures/shacl/`.
+
+## What the expressir#1092 PR exposes (Python)
+
+Engine: expressir-rs PR #324 (branch commit `ff9c33e`) adds the
+EXPRESS-G (ISO 10303-11 Annex D) DIM 0.2 emitters and the etassia
+renderer bridge to the core and exports them as `expr_expressg_entity`,
+`expr_expressg_schema`, `expr_expressg_pages`, `expr_expressg_render`
+and `expr_expressg_render_error_kind` (C ABI), `expressg_entity`,
+`expressg_schema`, `expressg_pages`, `expressg_render` and
+`expressg_render_error_kind` (PyO3), `expressg_entity`,
+`expressg_schema` and `expressg_pages` (wasm — DIM documents only) and
+`expressg` / `expressg-render` (CLI). This package projects
+`expressg_entity`, `expressg_schema`, `expressg_pages` and
+`expressg_render` through both engine paths:
+
+- `expressg_entity(wire, schema=None, options=None)` — the entity-level
+  DIM 0.2 document (`Expressir::Interop::Expressg.entity_json`);
+  `options` carries `title` / `description` (string, `False` to omit,
+  `None` for the default).
+- `expressg_schema(wire, schema=None, options=None)` — the schema-level
+  diagram over the CLI entry set (selected schema or every schema,
+  followed by unloaded `USE`/`REFERENCE` targets); `options` carries
+  `title`, `description` and `graph_id`.
+- `expressg_pages(wire, schema=None, options=None)` — the page documents
+  array; `options` carries `max_nodes`, `include_schema_level` and
+  `plan` (`"auto"` / `"remarks"`). Explicit plans read attached
+  `__expressg` remarks (`attach_remarks(parse_schema(source), source)`).
+- `expressg_render(document, options=None)` — renders a DIM 0.2
+  document (dict or JSON text) to SVG through an external etassia
+  executable (`options={"env": {...}}` mirrors Ruby's
+  `Renderer.new(env:)`). Invalid documents, a missing engine, an engine
+  predating DIM 0.2 and render failures raise
+  `ExpressgInvalidDocumentError`, `ExpressgUnavailableError`,
+  `ExpressgUnsupportedError` and `ExpressgRenderError` (all
+  `ExpressirError` subclasses).
+- Output parity is checked against the Ruby canonical bytes committed
+  under `tests/fixtures/expressg/` (Annex J `annex_j1`-`annex_j4`,
+  `j_example1` entity/schema, `j_example2` schema, `set_theory_schema`
+  entity and page plan, construct-rich schemas, options, lone-schema
+  documents); the renderer bridge is tested with fake executors on both
+  engine paths.
 
 ## What the expressir#1010 PR exposes (Python)
 

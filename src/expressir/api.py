@@ -264,6 +264,76 @@ def jsonld(
     return engine.jsonld(_wire(schema_wire), base_iri, pretty)
 
 
+def expressg_entity(
+    wire: dict | str,
+    schema: str | None = None,
+    options: dict | str | None = None,
+) -> str:
+    """Renders a schema wire as an EXPRESS-G Annex D entity-level DIM 0.2
+    document (the Ruby ``Expressir::Interop::Expressg.entity_json``) and
+    returns the pretty-printed JSON without a trailing newline.
+
+    ``wire`` is an ExpFile/repository wire (e.g.
+    ``parse_schema(source)``) or a single schema node; ``schema`` names
+    the schema to render (None selects the first). ``options`` is an
+    optional object (or JSON string): ``title`` / ``description`` — a
+    string, ``False`` to omit the field, or None for the default."""
+    options_json = None if options is None else _wire(options)
+    return engine.expressg_entity(_wire(wire), schema, options_json)
+
+
+def expressg_schema(
+    wire: dict | str,
+    schema: str | None = None,
+    options: dict | str | None = None,
+) -> str:
+    """Renders a schema wire as an EXPRESS-G Annex D schema-level DIM 0.2
+    document over the CLI entry set (the selected schema, or every
+    schema of the wire, followed by the USE/REFERENCE interface targets
+    not loaded in the wire). ``schema`` None selects every schema;
+    ``options`` may carry ``title``, ``description`` and ``graph_id``."""
+    options_json = None if options is None else _wire(options)
+    return engine.expressg_schema(_wire(wire), schema, options_json)
+
+
+def expressg_pages(
+    wire: dict | str,
+    schema: str | None = None,
+    options: dict | str | None = None,
+) -> str:
+    """Renders the EXPRESS-G page DIM 0.2 documents of one schema as a
+    pretty-printed JSON array. ``options`` may carry ``max_nodes``
+    (default 20), ``include_schema_level`` (default False) and ``plan``
+    (``"auto"``, ``"remarks"``, or None for the Ruby default: the
+    ``__expressg`` remarks when the schema has them, else automatic
+    pagination). Explicit plans read the schema's ``__expressg`` remark
+    items, so pass a wire with attached remarks
+    (``attach_remarks(parse_schema(source), source)``)."""
+    options_json = None if options is None else _wire(options)
+    return engine.expressg_pages(_wire(wire), schema, options_json)
+
+
+def expressg_render(
+    document: dict | str,
+    options: dict | str | None = None,
+) -> str:
+    """Renders a DIM 0.2 document (a dict or JSON text) to SVG through an
+    external etassia executable (the Ruby ``Expressg::Renderer``).
+
+    The document is validated first: malformed JSON, a non-object or a
+    ``dim`` other than ``"0.2"`` raises
+    ``ExpressgInvalidDocumentError``. The engine is discovered from
+    ``EXPRESSIR_ETASSIA_BIN`` then ``etassia`` on PATH and invoked as
+    ``etassia render FILE --output OUT``; a missing engine raises
+    ``ExpressgUnavailableError``, an engine that predates DIM 0.2
+    ``ExpressgUnsupportedError`` and a failed render
+    ``ExpressgRenderError`` (the Ruby tier's in-process gem discovery is
+    not part of this bridge). ``options`` may carry ``env`` (an object of
+    environment overrides, the Ruby ``Renderer.new(env:)`` hash)."""
+    options_json = None if options is None else _wire(options)
+    return engine.expressg_render(_wire(document), options_json)
+
+
 def interface_dot(
     repository_wire: dict | str,
     root_schema: int,
@@ -509,6 +579,10 @@ __all__ = [
     "eval_rules_check",
     "flatten_schema",
     "format",
+    "expressg_entity",
+    "expressg_pages",
+    "expressg_render",
+    "expressg_schema",
     "format_options",
     "interface_dot",
     "json_schema",
